@@ -120,12 +120,8 @@ class MascotService : Service() {
 
     private fun cacheLauncherPackages() {
         val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.queryIntentActivities(homeIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
-        } else {
-            @Suppress("DEPRECATION")
-            packageManager.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-        }
+        @Suppress("DEPRECATION")
+        val list = packageManager.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
         launcherPackages = list.mapNotNull { it.activityInfo?.packageName }.toSet()
     }
 
@@ -256,11 +252,11 @@ class MascotService : Service() {
                         val nextX = mParams.x + step
                         if (nextX < 0) state = State.WALK_RIGHT
                         else if (nextX > sw - mParams.width) state = State.WALK_LEFT
-else mParams.x = nextX
-if (mascotView.isAttachedToWindow) {
-wm.updateViewLayout(mascotView, mParams)
-updateBubblePos()
-}
+                        else mParams.x = nextX
+                        if (mascotView.isAttachedToWindow) {
+                            wm.updateViewLayout(mascotView, mParams)
+                            updateBubblePos()
+                        }
 }
 } else if (state == State.IDLE && enableWalk && Random.nextInt(100) < 3) {
 state = if (Random.nextBoolean()) State.WALK_RIGHT else State.WALK_LEFT
@@ -295,18 +291,16 @@ bubbleView.visibility = View.GONE
 private fun isLauncherForeground(): Boolean {
 val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return true
 val now = System.currentTimeMillis()
-// 直近1分間のイベントから最後に前面へ出たアプリを特定
 val events = usm.queryEvents(now - 60_000L, now)
 var lastPkg: String? = null
 val ev = UsageEvents.Event()
 while (events.hasNextEvent()) {
 events.getNextEvent(ev)
-if (ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED || ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+if (ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
 lastPkg = ev.packageName
 }
 }
 if (lastPkg == null) return !isHiddenByApp
-// 自アプリ設定中または端末のホームアプリ（ランチャー）なら表示する
 return lastPkg == packageName || launcherPackages.contains(lastPkg)
 }
 private fun setupTouch() {
