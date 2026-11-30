@@ -54,7 +54,6 @@ class MascotService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var memeAnimator: ValueAnimator? = null
 
-    // 画像フレーム群
     private var idleFrames = listOf<Bitmap>()
     private var dragFrame: Bitmap? = null
     private var walkLeftFrames = listOf<Bitmap>()
@@ -62,7 +61,6 @@ class MascotService : Service() {
     private var tapSets = listOf<List<Bitmap>>()
     private var sleepFrames = listOf<Bitmap>()
 
-    // 状態管理
     private enum class State { IDLE, DRAG, WALK_LEFT, WALK_RIGHT, TAP_REACT, SLEEP }
     private var state = State.IDLE
     private var frameIdx = 0
@@ -71,12 +69,12 @@ class MascotService : Service() {
     private var walkEndTime = 0L
     private var isHiddenByApp = false
 
-    // セリフ＆設定
     private var tapLines = listOf<String>()
     private var walkLines = listOf<String>()
     private var idleLines = listOf<String>()
     private var enableWalk = true
     private var homeOnly = true
+    private var launcherPackages = setOf<String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -84,6 +82,7 @@ class MascotService : Service() {
         super.onCreate()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         startForegroundNotif()
+        cacheLauncherPackages()
 
         val prefs = MascotStorage.prefs(this)
         val sizePx = dp(prefs.getInt("mascot_size", 150))
@@ -117,6 +116,17 @@ class MascotService : Service() {
         handler.post(aiLoop)
         handler.postDelayed(idleTalkLoop, 60_000L)
         handler.post(homeCheckLoop)
+    }
+
+    private fun cacheLauncherPackages() {
+        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.queryIntentActivities(homeIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
+        launcherPackages = list.mapNotNull { it.activityInfo?.packageName }.toSet()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -176,7 +186,6 @@ class MascotService : Service() {
         applyCurrentFrame()
     }
 
-    // Meme風の心地よい縦ぷよぷよ呼吸アニメ
     private fun startMemeBreath() {
         memeAnimator?.cancel()
         memeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -194,7 +203,6 @@ class MascotService : Service() {
         }
     }
 
-    // アニメーションフレーム切り替えループ
     private val frameLoop = object : Runnable {
         override fun run() {
             val delay = when (state) {
@@ -228,12 +236,10 @@ class MascotService : Service() {
         }
     }
 
-    // 気まぐれお散歩＆放置睡眠AIループ
     private val aiLoop = object : Runnable {
         override fun run() {
             val now = System.currentTimeMillis()
             if (!isHiddenByApp && state != State.DRAG && state != State.TAP_REACT) {
-                // 3分放置で睡眠モードへ
                 if (now - lastInteractTime > 180_000L && sleepFrames.isNotEmpty()) {
                     if (state != State.SLEEP) {
                         state = State.SLEEP
@@ -250,16 +256,15 @@ class MascotService : Service() {
                         val nextX = mParams.x + step
                         if (nextX < 0) state = State.WALK_RIGHT
                         else if (nextX > sw - mParams.width) state = State.WALK_LEFT
-                        else mParams.x = nextX
-                        if (mascotView.isAttachedToWindow) {
-                            wm.updateViewLayout(mascotView, mParams)
-                            updateBubblePos()
-                        }
-                    }
-                } else if (state == State.IDLE && enableWalk && Random.nextInt(100) < 3) {
-                    // 普段はじっとしていて、たまに数秒だけトコトコ歩く
-                    state = if (Random.nextBoolean()) State.WALK_RIGHT else State.WALK_LEFT
-                    frameIdx = 0
+else mParams.x = nextX
+if (mascotView.isAttachedToWindow) {
+wm.updateViewLayout(mascotView, mParams)
+updateBubblePos()
+}
+}
+} else if (state == State.IDLE && enableWalk && Random.nextInt(100) < 3) {
+state = if (Random.nextBoolean()) State.WALK_RIGHT else State.WALK_LEFT
+frameIdx = 0
 walkEndTime = now + Random.nextLong(2200L, 4500L)
 if (walkLines.isNotEmpty() && Random.nextBoolean()) showBubble(walkLines.random())
 }
@@ -267,7 +272,6 @@ if (walkLines.isNotEmpty() && Random.nextBoolean()) showBubble(walkLines.random(
 handler.postDelayed(this, 80L)
 }
 }
-// ホーム画面にいる時だけ表示する監視ループ
 private val homeCheckLoop = object : Runnable {
 override fun run() {
 if (!homeOnly) {
@@ -275,7 +279,7 @@ setMascotVisible(true)
 } else {
 setMascotVisible(isLauncherForeground())
 }
-handler.postDelayed(this, 700L)
+handler.postDelayed(this, 500L)
 }
 }
 private fun setMascotVisible(visible: Boolean) {
@@ -291,18 +295,19 @@ bubbleView.visibility = View.GONE
 private fun isLauncherForeground(): Boolean {
 val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return true
 val now = System.currentTimeMillis()
-val events = usm.queryEvents(now - 5000L, now)
+// 直近1分間のイベントから最後に前面へ出たアプリを特定
+val events = usm.queryEvents(now - 60_000L, now)
 var lastPkg: String? = null
 val ev = UsageEvents.Event()
 while (events.hasNextEvent()) {
 events.getNextEvent(ev)
-if (ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) lastPkg = ev.packageName
+if (ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED || ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+lastPkg = ev.packageName
+}
 }
 if (lastPkg == null) return !isHiddenByApp
-if (lastPkg == packageName) return true
-val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-val res = packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-return lastPkg == res?.activityInfo?.packageName
+// 自アプリ設定中または端末のホームアプリ（ランチャー）なら表示する
+return lastPkg == packageName || launcherPackages.contains(lastPkg)
 }
 private fun setupTouch() {
 mascotView.setOnTouchListener { _, e ->
