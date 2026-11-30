@@ -9,7 +9,6 @@
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- Android 11以降でホーム画面（ランチャー）を正しく検知するための必須宣言 -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -17,8 +16,6 @@
         </intent>
     </queries>
 
-    <!-- アプリ名を変えたい時は下の android:label="〇〇" を書き換えるだけ！ -->
-    <!-- アイコンを変えたい時は res/drawable に icon.png を入れて android:icon="@drawable/icon" を足すだけ！ -->
     <application
         android:allowBackup="true"
         android:label="DesktopMascot"
