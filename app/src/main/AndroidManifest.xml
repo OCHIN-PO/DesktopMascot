@@ -24,7 +24,11 @@
             android:name=".MascotService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="specialUse" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="desktop_mascot_overlay" />
+        </service>
 
     </application>
 
