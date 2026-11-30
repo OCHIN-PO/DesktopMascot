@@ -1,35 +1,41 @@
 package com.example.desktopmascot
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(50, 100, 50, 50)
+            gravity = Gravity.CENTER
         }
-        val startButton = Button(this).apply {
+
+        val summonButton = Button(this).apply {
             text = "マスコットを召喚する"
-            setOnClickListener { checkPermissionAndStart() }
+            textSize = 18f
+            setOnClickListener {
+                checkOverlayAndStart()
+            }
         }
-        layout.addView(startButton)
+
+        layout.addView(summonButton)
         setContentView(layout)
     }
 
-    private fun checkPermissionAndStart() {
+    private fun checkOverlayAndStart() {
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "「他のアプリの上に重ねて表示」を許可してください", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "「他のアプリの上に重ねて表示」をONにしてください", Toast.LENGTH_LONG).show()
             val intent = Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:$packageName")
@@ -42,7 +48,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 startService(serviceIntent)
             }
-            moveTaskToBack(true)
+            Toast.makeText(this, "マスコットを召喚しました！", Toast.LENGTH_SHORT).show()
         }
     }
 }
