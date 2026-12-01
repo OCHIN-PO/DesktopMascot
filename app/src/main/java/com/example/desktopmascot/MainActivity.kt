@@ -18,7 +18,7 @@ import android.widget.*
 
 class MainActivity : Activity() {
 
-    private var currentTab = 1 // 1 = キャラ1, 2 = キャラ2
+    private var currentTab = 1
     private val tapInputs = mutableListOf<EditText>()
     private val walkInputs = mutableListOf<EditText>()
     private val bumpInputs = mutableListOf<EditText>()
@@ -120,10 +120,10 @@ class MainActivity : Activity() {
             setTextColor(cCocoa)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.create("sans-serif-rounded", Typeface.BOLD)
-            setOnCheckedChangeListener { _, isChecked ->
+            setOnCheckedChangeListener { buttonView, isChecked ->
                 if (isChecked) {
                     if (!checkAndActivateSlot(currentTab)) {
-                        isChecked = false
+                        buttonView.isChecked = false
                     }
                 } else {
                     prefs.edit().putBoolean("c${currentTab}_active", false).apply()
@@ -198,11 +198,11 @@ class MainActivity : Activity() {
         val prefs = MascotStorage.prefs(this)
         slotSwitch.setOnCheckedChangeListener(null)
         slotSwitch.isChecked = prefs.getBoolean("c${tab}_active", false)
-        slotSwitch.setOnCheckedChangeListener { _, isChecked ->
+        slotSwitch.setOnCheckedChangeListener { buttonView, isChecked ->
             if (isChecked) {
-                if (!checkAndActivateSlot(currentTab)) slotSwitch.isChecked = false
+                if (!checkAndActivateSlot(currentTab)) buttonView.isChecked = false
             } else {
-                prefs.edit().putBoolean("c${currentTab}_active", false).apply()
+                prefs.edit().putBoolean("c${tab}_active", false).apply()
                 updateServiceState()
             }
         }
