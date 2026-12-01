@@ -81,7 +81,7 @@ class MascotService : Service() {
         var dirY = 0f
 
         var initX = 0; var initY = 0
-        var touchX = 0f; var touchY = 0f
+        var touchX = 0f; touchY = 0f
         var isMoving = false
         var hideBubbleTask: Runnable? = null
 
@@ -235,7 +235,7 @@ mParams.x = initX + dx
 mParams.y = initY + dy
 wm.updateViewLayout(imageView, mParams)
 updateBubblePos()
-checkCollision(dragTriggered = true)
+checkCollision()
 }
 true
 }
@@ -380,7 +380,6 @@ if (a.state == State.BUMP) {
 if (now > a.bumpEnd) {
 a.state = State.IDLE
 } else {
-// ぶつかった反動で少しトトッと後退する
 val nx = (a.mParams.x + (a.dirX * dp(3)).toInt()).coerceIn(0, (sw - a.mParams.width).coerceAtLeast(0))
 val ny = (a.mParams.y + (a.dirY * dp(3)).toInt()).coerceIn(dp(24), (sh - a.mParams.height - dp(24)).coerceAtLeast(dp(24)))
 a.mParams.x = nx; a.mParams.y = ny
@@ -410,7 +409,6 @@ a.updateBubblePos()
 }
 }
 } else if (a.state == State.IDLE && enableWalk && Random.nextInt(100) < 3) {
-// 縦横無尽（8方向・斜め含む）のランダム移動開始
 val angle = Random.nextDouble(0.0, Math.PI * 2)
 a.dirX = kotlin.math.cos(angle).toFloat()
 a.dirY = kotlin.math.sin(angle).toFloat()
@@ -420,12 +418,12 @@ a.bringToFront()
 if (a.walkLines.isNotEmpty() && Random.nextBoolean()) a.showBubble(a.walkLines.random())
 }
 }
-checkCollision(dragTriggered = false)
+checkCollision()
 }
 handler.postDelayed(this, 80L)
 }
 }
-private fun checkCollision(dragTriggered: Boolean) {
+private fun checkCollision() {
 val a1 = actors[1] ?: return
 val a2 = actors[2] ?: return
 val now = System.currentTimeMillis()
@@ -443,6 +441,18 @@ val dy = if (dist > 1f) (c1y - c2y) / dist else 0f
 val speaker = if (Random.nextBoolean()) 1 else 2
 if (a1.state != State.DRAG) a1.triggerBump(dx, dy, speak = (speaker == 1 || a2.bumpLines.isEmpty()))
 if (a2.state != State.DRAG) a2.triggerBump(-dx, -dy, speak = (speaker == 2 || a1.bumpLines.isEmpty()))
+}
+}
+private val idleTalkLoop = object : Runnable {
+override fun run() {
+if (!isHiddenByApp) {
+actors.values.forEach { a ->
+if (a.state != State.SLEEP && a.idleLines.isNotEmpty() && Random.nextBoolean()) {
+a.showBubble(a.idleLines.random())
+}
+}
+}
+handler.postDelayed(this, 60_000L)
 }
 }
 private val homeCheckLoop = object : Runnable {
