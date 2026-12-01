@@ -13,7 +13,7 @@ object MascotStorage {
     private const val PREFS_NAME = "MascotPrefs"
 
     private val DEFAULT_RES_MAP = mapOf(
-        "idle_1" to R.drawable.`default`,
+        "idle_1" to R.drawable.default1,
         "idle_2" to R.drawable.default2,
         "idle_3" to R.drawable.default3,
         "drag_1" to R.drawable.tap,
