@@ -302,7 +302,7 @@ c.addView(r)
 }
 root.addView(c)
 }
-private fun addLineCard(root: LinearLayout, title: String, count: Int, hintBase: String, out: ArrayList) {
+private fun addLineCard(root: LinearLayout, title: String, count: Int, hintBase: String, out: ArrayList<EditText>) {
 val c = card().apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(14) }
 c.addView(label(title, 15f, true).apply { setPadding(0, 0, 0, dp(8)) })
 for (i in 1..count) {
