@@ -183,7 +183,6 @@ class MascotService : Service() {
                         a.dirY = sin(angle).toFloat()
                         a.state = MascotState.WALK
                         a.walkEnd = now + Random.nextLong(2200L, 4500L)
-                        a.bringToFront()
                         if (a.walkLines.isNotEmpty() && Random.nextBoolean()) a.showBubble(a.walkLines.random())
                     }
                 }
@@ -244,7 +243,7 @@ class MascotService : Service() {
                     it.bubbleView.visibility = View.GONE
                 }
             }
-            handler.postDelayed(this, 500L)
+            handler.postDelayed(this, 800L)
         }
     }
 
@@ -264,7 +263,7 @@ while (events.hasNextEvent()) {
 events.getNextEvent(ev)
 if (ev.eventType == 1) lastPkg = ev.packageName
 }
-if (lastPkg == null) return !isHiddenByApp
+if (lastPkg == null || lastPkg == "com.android.systemui") return !isHiddenByApp
 return lastPkg == packageName || launcherPackages.contains(lastPkg)
 }
 private fun startForegroundNotif() {
