@@ -14,7 +14,6 @@ import android.os.Process
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.ViewGroup
 import android.widget.*
 
 class MainActivity : Activity() {
@@ -44,11 +43,12 @@ class MainActivity : Activity() {
         }
 
         root.addView(TextView(this).apply {
-            text = "✦ DESKTOP MASCOT ✦"
+            text = "✦ HAKONIWA ✦"
             setTextColor(cCocoa)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
             typeface = Typeface.create("sans-serif-rounded", Typeface.BOLD)
             gravity = Gravity.CENTER
+            letterSpacing = 0.08f
             setPadding(0, 0, 0, dp(16))
         })
 
@@ -111,14 +111,14 @@ class MainActivity : Activity() {
         root.addView(ctrl)
 
         // 2. 画像スロット
-        addImageCard(root, "✦ 基本＆ドラッグ差分", "最大1000×1000透過PNG対応", listOf(
+        addImageCard(root, "✦ 基本＆ドラッグ差分", "最大1000×1000透過PNG対応（消去で初期絵に戻ります）", listOf(
             "idle_1" to "正面 1", "idle_2" to "正面 2", "idle_3" to "正面 3", "drag_1" to "ドラッグ中差分"
         ))
-        addImageCard(root, "✦ 歩き（左右）", "片方だけでも自動で左右反転補完します", listOf(
+        addImageCard(root, "✦ 歩き（左右）", "片方だけ変更した場合、反対向きは自動で左右反転します", listOf(
             "walk_left_1" to "左歩き 1", "walk_left_2" to "左歩き 2", "walk_left_3" to "左歩き 3",
             "walk_right_1" to "右歩き 1", "walk_right_2" to "右歩き 2", "walk_right_3" to "右歩き 3"
         ))
-        addImageCard(root, "✦ タップ反応（3種類）", "登録済みの反応からランダム再生", listOf(
+        addImageCard(root, "✦ タップ反応（3種類）", "触ったときに登録済みの反応からランダム再生", listOf(
             "tap1_1" to "反応A-1", "tap1_2" to "反応A-2", "tap1_3" to "反応A-3",
             "tap2_1" to "反応B-1", "tap2_2" to "反応B-2", "tap2_3" to "反応B-3",
             "tap3_1" to "反応C-1", "tap3_2" to "反応C-2", "tap3_3" to "反応C-3"
@@ -172,7 +172,7 @@ class MainActivity : Activity() {
             r.addView(label(name, 13f, true).apply {
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(10) }
             })
-            r.addView(btn("選択", cWarm).apply {
+            r.addView(btn("変更", cWarm).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(58), dp(34)).apply { marginEnd = dp(4) }
                 setPadding(0, 0, 0, 0)
                 setOnClickListener {
@@ -180,13 +180,14 @@ class MainActivity : Activity() {
                     startActivityForResult(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, "画像選択"), 1001)
                 }
             })
-            r.addView(btn("消去", cGray).apply {
+            r.addView(btn("初期", cGray).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(52), dp(34))
                 setPadding(0, 0, 0, 0)
                 setOnClickListener {
                     MascotStorage.deleteImage(this@MainActivity, key)
                     refreshThumb(key)
                     notifyService("ACTION_RELOAD_IMAGES")
+                    Toast.makeText(this@MainActivity, "${label}を初期画像に戻しました", Toast.LENGTH_SHORT).show()
                 }
             })
             c.addView(r)
@@ -218,9 +219,9 @@ class MainActivity : Activity() {
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         if (req == 1001 && res == RESULT_OK) {
-            val uri = data?.data ?: return
-            val key = pendingSlot ?: return
-            if (MascotStorage.saveImageFromUri(this, uri, key)) {
+val uri = data?.data ?: return
+val key = pendingSlot ?: return
+if (MascotStorage.saveImageFromUri(this, uri, key)) {
 refreshThumb(key)
 notifyService("ACTION_RELOAD_IMAGES")
 Toast.makeText(this, "セットしました！", Toast.LENGTH_SHORT).show()
@@ -254,7 +255,7 @@ ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), p
 return mode == AppOpsManager.MODE_ALLOWED
 }
 private fun requestUsagePermission() {
-Toast.makeText(this, "「使用状況へのアクセス」でDesktopMascotをONにしてください", Toast.LENGTH_LONG).show()
+Toast.makeText(this, "「使用状況へのアクセス」でHAKONIWAをONにしてください", Toast.LENGTH_LONG).show()
 try { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } catch (_: Exception) {}
 }
 private fun notifyService(act: String) {
