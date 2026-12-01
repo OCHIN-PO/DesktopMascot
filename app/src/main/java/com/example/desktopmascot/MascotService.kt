@@ -74,7 +74,6 @@ class MascotService : Service() {
     private var idleLines = listOf<String>()
     private var enableWalk = true
     private var homeOnly = true
-    private var launcherPackages = setOf<String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,7 +81,6 @@ class MascotService : Service() {
         super.onCreate()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         startForegroundNotif()
-        cacheLauncherPackages()
 
         val prefs = MascotStorage.prefs(this)
         val sizePx = dp(prefs.getInt("mascot_size", 150))
@@ -118,13 +116,6 @@ class MascotService : Service() {
         handler.post(homeCheckLoop)
     }
 
-    private fun cacheLauncherPackages() {
-        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        @Suppress("DEPRECATION")
-        val list = packageManager.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-        launcherPackages = list.mapNotNull { it.activityInfo?.packageName }.toSet()
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "ACTION_UPDATE_SIZE" -> {
@@ -152,23 +143,20 @@ class MascotService : Service() {
     }
 
     private fun reloadImages(sizePx: Int) {
-        val def = MascotStorage.loadDefaultBitmap(this, sizePx)
-        val idles = MascotStorage.loadFrameList(this, "idle", 3, sizePx)
-        idleFrames = idles.ifEmpty { listOfNotNull(def) }
-
+        idleFrames = MascotStorage.loadFrameList(this, "idle", 3, sizePx)
         dragFrame = MascotStorage.loadBitmap(this, "drag_1", sizePx)
 
-        val wL = MascotStorage.loadFrameList(this, "walk_left", 3, sizePx, false)
-        val wR = MascotStorage.loadFrameList(this, "walk_right", 3, sizePx, false)
+        val customL = MascotStorage.hasCustomWalk(this, "walk_left")
+        val customR = MascotStorage.hasCustomWalk(this, "walk_right")
         walkLeftFrames = when {
-            wL.isNotEmpty() -> wL
-            wR.isNotEmpty() -> MascotStorage.loadFrameList(this, "walk_right", 3, sizePx, true)
-            else -> idleFrames
+            customL -> MascotStorage.loadFrameList(this, "walk_left", 3, sizePx, false)
+            customR -> MascotStorage.loadFrameList(this, "walk_right", 3, sizePx, true)
+            else -> MascotStorage.loadFrameList(this, "walk_left", 3, sizePx, false)
         }
         walkRightFrames = when {
-            wR.isNotEmpty() -> wR
-            wL.isNotEmpty() -> MascotStorage.loadFrameList(this, "walk_left", 3, sizePx, true)
-            else -> idleFrames
+            customR -> MascotStorage.loadFrameList(this, "walk_right", 3, sizePx, false)
+            customL -> MascotStorage.loadFrameList(this, "walk_left", 3, sizePx, true)
+            else -> MascotStorage.loadFrameList(this, "walk_right", 3, sizePx, false)
         }
 
         val sets = mutableListOf<List<Bitmap>>()
@@ -257,11 +245,11 @@ class MascotService : Service() {
                             wm.updateViewLayout(mascotView, mParams)
                             updateBubblePos()
                         }
-}
-} else if (state == State.IDLE && enableWalk && Random.nextInt(100) < 3) {
-state = if (Random.nextBoolean()) State.WALK_RIGHT else State.WALK_LEFT
-frameIdx = 0
-walkEndTime = now + Random.nextLong(2200L, 4500L)
+                    }
+                } else if (state == State.IDLE && enableWalk && Random.nextInt(100) < 3) {
+                    state = if (Random.nextBoolean()) State.WALK_RIGHT else State.WALK_LEFT
+                    frameIdx = 0
+                    walkEndTime = now + Random.nextLong(2200L, 4500L)
 if (walkLines.isNotEmpty() && Random.nextBoolean()) showBubble(walkLines.random())
 }
 }
@@ -275,7 +263,7 @@ setMascotVisible(true)
 } else {
 setMascotVisible(isLauncherForeground())
 }
-handler.postDelayed(this, 500L)
+handler.postDelayed(this, 700L)
 }
 }
 private fun setMascotVisible(visible: Boolean) {
@@ -291,17 +279,18 @@ bubbleView.visibility = View.GONE
 private fun isLauncherForeground(): Boolean {
 val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return true
 val now = System.currentTimeMillis()
-val events = usm.queryEvents(now - 60_000L, now)
+val events = usm.queryEvents(now - 5000L, now)
 var lastPkg: String? = null
 val ev = UsageEvents.Event()
 while (events.hasNextEvent()) {
 events.getNextEvent(ev)
-if (ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-lastPkg = ev.packageName
-}
+if (ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) lastPkg = ev.packageName
 }
 if (lastPkg == null) return !isHiddenByApp
-return lastPkg == packageName || launcherPackages.contains(lastPkg)
+if (lastPkg == packageName) return true
+val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+val res = packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+return lastPkg == res?.activityInfo?.packageName
 }
 private fun setupTouch() {
 mascotView.setOnTouchListener { _, e ->
@@ -417,12 +406,12 @@ handler.postDelayed(this, 60_000L)
 private fun startForegroundNotif() {
 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 getSystemService(NotificationManager::class.java).createNotificationChannel(
-NotificationChannel("MascotCh", "デスクトップマスコット", NotificationManager.IMPORTANCE_LOW)
+NotificationChannel("MascotCh", "HAKONIWA", NotificationManager.IMPORTANCE_LOW)
 )
 }
 val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
 val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, "MascotCh") else @Suppress("DEPRECATION") Notification.Builder(this)
-val n = b.setContentTitle("DesktopMascot").setContentText("画面でお散歩中です").setSmallIcon(R.drawable.shoumen1).setContentIntent(pi).build()
+val n = b.setContentTitle("HAKONIWA").setContentText("箱庭でお散歩中です").setSmallIcon(R.drawable.applicationicon).setContentIntent(pi).build()
 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(1, n)
 }
 private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
