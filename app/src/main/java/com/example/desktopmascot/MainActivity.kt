@@ -14,7 +14,15 @@ import android.os.Process
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
-import android.widget.*
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
 
@@ -60,7 +68,6 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(14))
         })
 
-        // 1. 全体操作＆全体スイッチパネル
         val globalCard = card()
         globalCard.addView(btn("全員おやすみ (ALL OFF)", cGray).apply {
             layoutParams = LinearLayout.LayoutParams(-1, dp(46))
@@ -73,7 +80,7 @@ class MainActivity : Activity() {
         })
 
         globalCard.addView(Switch(this).apply {
-            text = "気まぐれお散歩（縦横無尽の自律移動）"
+            text = "お散歩"
             isChecked = prefs.getBoolean("enable_walk", true)
             setTextColor(cCocoa)
             setPadding(0, dp(12), 0, dp(4))
@@ -96,7 +103,6 @@ class MainActivity : Activity() {
         })
         root.addView(globalCard)
 
-        // 2. キャラ1 / キャラ2 切り替えタブ
         val tabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) }
@@ -113,10 +119,9 @@ class MainActivity : Activity() {
         tabRow.addView(tab2Btn)
         root.addView(tabRow)
 
-        // 3. スロット個別召喚＆サイズパネル
         val slotCard = card().apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(10) }
         slotSwitch = Switch(this).apply {
-            text = "このキャラを箱庭に召喚する (ON/OFF)"
+            text = "このキャラを召喚する (ON/OFF)"
             setTextColor(cCocoa)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.create("sans-serif-rounded", Typeface.BOLD)
@@ -152,7 +157,6 @@ class MainActivity : Activity() {
         slotCard.addView(sizeSeekBar)
         root.addView(slotCard)
 
-        // 4. 画像スロット（全22枠）
         addImageCard(root, "✦ 基本＆ドラッグ・衝突リアクション差分", "最大1000×1000透過PNG対応", listOf(
             "idle_1" to "正面 1", "idle_2" to "正面 2", "idle_3" to "正面 3", "drag_1" to "ドラッグ＆衝突驚き差分"
         ))
@@ -165,11 +169,10 @@ class MainActivity : Activity() {
             "tap2_1" to "反応B-1", "tap2_2" to "反応B-2", "tap2_3" to "反応B-3",
             "tap3_1" to "反応C-1", "tap3_2" to "反応C-2", "tap3_3" to "反応C-3"
         ))
-        addImageCard(root, "✦ おやすみ（放置睡眠）", "しばらく放置すると寝ます", listOf(
+        addImageCard(root, "✦ おやすみ", "しばらく放置すると寝ます", listOf(
             "sleep_1" to "寝顔 1", "sleep_2" to "寝顔 2", "sleep_3" to "寝顔 3"
         ))
 
-        // 5. セリフ編集（全40枠）
         addLineCard(root, "✦ タップ時のセリフ（5枠）", 5, "タップ時のセリフ", tapInputs)
         addLineCard(root, "✦ 歩行中のセリフ（5枠）", 5, "歩行中のセリフ", walkInputs)
         addLineCard(root, "✦ 2人がぶつかった時のセリフ（5枠）", 5, "ぶつかった時のセリフ", bumpInputs)
@@ -202,7 +205,7 @@ class MainActivity : Activity() {
             if (isChecked) {
                 if (!checkAndActivateSlot(currentTab)) buttonView.isChecked = false
             } else {
-                prefs.edit().putBoolean("c${tab}_active", false).apply()
+                prefs.edit().putBoolean("c${currentTab}_active", false).apply()
                 updateServiceState()
             }
         }
@@ -224,7 +227,7 @@ class MainActivity : Activity() {
         tapInputs.forEachIndexed { i, e -> ed.putString("c${currentTab}_tap_line_${i + 1}", e.text.toString().trim()) }
         walkInputs.forEachIndexed { i, e -> ed.putString("c${currentTab}_walk_line_${i + 1}", e.text.toString().trim()) }
         bumpInputs.forEachIndexed { i, e -> ed.putString("c${currentTab}_bump_line_${i + 1}", e.text.toString().trim()) }
-        idleInputs.forEachIndexed { i, e -> ed.putString("c${currentTab}_idle_line_${i + 1}", e.text.toString().trim()) }
+idleInputs.forEachIndexed { i, e -> ed.putString("c${currentTab}idle_line${i + 1}", e.text.toString().trim()) }
 ed.apply()
 notifyService("ACTION_RELOAD_CONFIG")
 if (!silent) Toast.makeText(this, "キャラ${currentTab}のセリフを保存しました！", Toast.LENGTH_SHORT).show()
@@ -299,7 +302,7 @@ c.addView(r)
 }
 root.addView(c)
 }
-private fun addLineCard(root: LinearLayout, title: String, count: Int, hintBase: String, out: MutableList) {
+private fun addLineCard(root: LinearLayout, title: String, count: Int, hintBase: String, out: ArrayList) {
 val c = card().apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(14) }
 c.addView(label(title, 15f, true).apply { setPadding(0, 0, 0, dp(8)) })
 for (i in 1..count) {
