@@ -12,9 +12,33 @@ object MascotStorage {
 
     private const val PREFS_NAME = "MascotPrefs"
 
+    private val DEFAULT_RES_MAP = mapOf(
+        "idle_1" to R.drawable.default,
+        "idle_2" to R.drawable.default2,
+        "idle_3" to R.drawable.default3,
+        "drag_1" to R.drawable.tap,
+        "walk_left_1" to R.drawable.hidari1,
+        "walk_left_2" to R.drawable.hidari2,
+        "walk_left_3" to R.drawable.hidari3,
+        "walk_right_1" to R.drawable.migi1,
+        "walk_right_2" to R.drawable.migi2,
+        "walk_right_3" to R.drawable.migi3,
+        "tap1_1" to R.drawable.sawaru1,
+        "tap1_2" to R.drawable.sawaru2,
+        "tap1_3" to R.drawable.sawaru3,
+        "tap2_1" to R.drawable.sawaru11,
+        "tap2_2" to R.drawable.sawaru22,
+        "tap2_3" to R.drawable.sawaru33,
+        "tap3_1" to R.drawable.sawaru111,
+        "tap3_2" to R.drawable.sawaru222,
+        "tap3_3" to R.drawable.sawaru333,
+        "sleep_1" to R.drawable.sreepanime1,
+        "sleep_2" to R.drawable.sreepanime2,
+        "sleep_3" to R.drawable.sreepanime3
+    )
+
     fun prefs(context: Context) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    // アルバムから選んだ画像を1000x1000以内に安全リサイズしてPNG保存
     fun saveImageFromUri(context: Context, uri: Uri, slotKey: String): Boolean {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -52,41 +76,40 @@ object MascotStorage {
         if (f.exists()) f.delete()
     }
 
-    // 指定サイズに合わせて画像を安全に読み込む（必要に応じて左右反転）
+    fun hasCustomWalk(context: Context, sidePrefix: String): Boolean {
+        return (1..3).any { File(context.filesDir, "${sidePrefix}_$it.png").exists() }
+    }
+
     fun loadBitmap(context: Context, slotKey: String, targetPx: Int, flipHorizontal: Boolean = false): Bitmap? {
         val f = File(context.filesDir, "$slotKey.png")
-        if (!f.exists()) return null
+        val bmp = if (f.exists()) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(f.absolutePath, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > targetPx * 2 && bounds.outHeight / sample > targetPx * 2) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(f.absolutePath, opts)
+        } else {
+            val resId = DEFAULT_RES_MAP[slotKey] ?: return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeResource(context.resources, resId, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > targetPx * 2 && bounds.outHeight / sample > targetPx * 2) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeResource(context.resources, resId, opts)
+        } ?: return null
 
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(f.absolutePath, bounds)
-
-        var sample = 1
-        while (bounds.outWidth / sample > targetPx * 2 && bounds.outHeight / sample > targetPx * 2) {
-            sample *= 2
-        }
-
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bmp = BitmapFactory.decodeFile(f.absolutePath, opts) ?: return null
         if (!flipHorizontal) return bmp
-
         val matrix = Matrix().apply { preScale(-1f, 1f) }
         return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true).also {
             if (it != bmp) bmp.recycle()
         }
     }
 
-    fun loadDefaultBitmap(context: Context, targetPx: Int): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeResource(context.resources, R.drawable.shoumen1, bounds)
-        var sample = 1
-        while (bounds.outWidth / sample > targetPx * 2 && bounds.outHeight / sample > targetPx * 2) {
-            sample *= 2
-        }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        return BitmapFactory.decodeResource(context.resources, R.drawable.shoumen1, opts)
-    }
-
-    // グループ単位で画像リストを取得（歩き片側のみ時の自動反転補完つき）
     fun loadFrameList(context: Context, prefix: String, count: Int, targetPx: Int, flip: Boolean = false): List<Bitmap> {
         val list = mutableListOf<Bitmap>()
         for (i in 1..count) {
