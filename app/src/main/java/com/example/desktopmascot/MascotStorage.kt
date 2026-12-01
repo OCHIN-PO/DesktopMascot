@@ -1,9 +1,7 @@
 package com.example.desktopmascot
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
+import android.graphics.*
 import android.net.Uri
 import java.io.File
 import java.io.FileOutputStream
@@ -39,15 +37,15 @@ object MascotStorage {
 
     fun prefs(context: Context) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun saveImageFromUri(context: Context, uri: Uri, slotKey: String): Boolean {
+    private fun fileName(charId: Int, slotKey: String) = "c${charId}_$slotKey.png"
+
+    fun saveImageFromUri(context: Context, charId: Int, uri: Uri, slotKey: String): Boolean {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
 
             var sample = 1
-            while (bounds.outWidth / sample > 1000 || bounds.outHeight / sample > 1000) {
-                sample *= 2
-            }
+            while (bounds.outWidth / sample > 1000 || bounds.outHeight / sample > 1000) sample *= 2
 
             val opts = BitmapFactory.Options().apply { inSampleSize = sample }
             val raw = context.contentResolver.openInputStream(uri)?.use {
@@ -61,7 +59,7 @@ object MascotStorage {
                 Bitmap.createScaledBitmap(raw, w, h, true).also { if (it != raw) raw.recycle() }
             } else raw
 
-            FileOutputStream(File(context.filesDir, "$slotKey.png")).use { out ->
+            FileOutputStream(File(context.filesDir, fileName(charId, slotKey))).use { out ->
                 finalBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
             }
             finalBmp.recycle()
@@ -71,24 +69,29 @@ object MascotStorage {
         }
     }
 
-    fun deleteImage(context: Context, slotKey: String) {
-        val f = File(context.filesDir, "$slotKey.png")
+    fun deleteImage(context: Context, charId: Int, slotKey: String) {
+        val f = File(context.filesDir, fileName(charId, slotKey))
         if (f.exists()) f.delete()
     }
 
-    fun hasCustomWalk(context: Context, sidePrefix: String): Boolean {
-        return (1..3).any { File(context.filesDir, "${sidePrefix}_$it.png").exists() }
+    fun hasCustomWalk(context: Context, charId: Int, sidePrefix: String): Boolean {
+        return (1..3).any { File(context.filesDir, fileName(charId, "${sidePrefix}_$it")).exists() }
     }
 
-    fun loadBitmap(context: Context, slotKey: String, targetPx: Int, flipHorizontal: Boolean = false): Bitmap? {
-        val f = File(context.filesDir, "$slotKey.png")
-        val bmp = if (f.exists()) {
+    fun loadBitmap(
+        context: Context,
+        charId: Int,
+        slotKey: String,
+        targetPx: Int,
+        flipHorizontal: Boolean = false,
+        withShadow: Boolean = false
+    ): Bitmap? {
+        val f = File(context.filesDir, fileName(charId, slotKey))
+        val rawBmp = if (f.exists()) {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(f.absolutePath, bounds)
             var sample = 1
-            while (bounds.outWidth / sample > targetPx * 2 && bounds.outHeight / sample > targetPx * 2) {
-                sample *= 2
-            }
+            while (bounds.outWidth / sample > targetPx * 2 && bounds.outHeight / sample > targetPx * 2) sample *= 2
             val opts = BitmapFactory.Options().apply { inSampleSize = sample }
             BitmapFactory.decodeFile(f.absolutePath, opts)
         } else {
@@ -96,32 +99,56 @@ object MascotStorage {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeResource(context.resources, resId, bounds)
             var sample = 1
-            while (bounds.outWidth / sample > targetPx * 2 && bounds.outHeight / sample > targetPx * 2) {
-                sample *= 2
-            }
+            while (bounds.outWidth / sample > targetPx * 2 && bounds.outHeight / sample > targetPx * 2) sample *= 2
             val opts = BitmapFactory.Options().apply { inSampleSize = sample }
             BitmapFactory.decodeResource(context.resources, resId, opts)
         } ?: return null
 
-        if (!flipHorizontal) return bmp
-        val matrix = Matrix().apply { preScale(-1f, 1f) }
-        return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true).also {
-            if (it != bmp) bmp.recycle()
+        val oriented = if (flipHorizontal) {
+            val m = Matrix().apply { preScale(-1f, 1f) }
+            Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, m, true).also {
+                if (it != rawBmp) rawBmp.recycle()
+            }
+        } else rawBmp
+
+        return if (withShadow) applyDropShadow(oriented) else oriented
+    }
+
+    // 透過PNGの輪郭に沿ったほのかなドロップシャドウを合成
+    private fun applyDropShadow(src: Bitmap): Bitmap {
+        val pad = (src.width * 0.06f).toInt().coerceAtLeast(6)
+        val out = Bitmap.createBitmap(src.width + pad * 2, src.height + pad * 2, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val alphaBmp = src.extractAlpha()
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(55, 50, 40, 35)
+            maskFilter = BlurMaskFilter(pad * 0.7f, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawBitmap(alphaBmp, pad.toFloat(), pad + (pad * 0.35f), shadowPaint)
+        canvas.drawBitmap(src, pad.toFloat(), pad.toFloat(), null)
+        alphaBmp.recycle()
+        if (src != out) src.recycle()
+        return out
+    }
+
+    fun loadFrameList(
+        context: Context,
+        charId: Int,
+        prefix: String,
+        count: Int,
+        targetPx: Int,
+        flip: Boolean = false,
+        withShadow: Boolean = true
+    ): List<Bitmap> {
+        return (1..count).mapNotNull { i ->
+            loadBitmap(context, charId, "${prefix}_$i", targetPx, flip, withShadow)
         }
     }
 
-    fun loadFrameList(context: Context, prefix: String, count: Int, targetPx: Int, flip: Boolean = false): List<Bitmap> {
-        val list = mutableListOf<Bitmap>()
-        for (i in 1..count) {
-            loadBitmap(context, "${prefix}_$i", targetPx, flip)?.let { list.add(it) }
-        }
-        return list
-    }
-
-    fun getLines(context: Context, prefix: String, count: Int): List<String> {
+    fun getLines(context: Context, charId: Int, prefix: String, count: Int): List<String> {
         val p = prefs(context)
         return (1..count).mapNotNull { i ->
-            p.getString("${prefix}_$i", "")?.takeIf { it.isNotBlank() }
+            p.getString("c${charId}_${prefix}_$i", "")?.takeIf { it.isNotBlank() }
         }
     }
 }
