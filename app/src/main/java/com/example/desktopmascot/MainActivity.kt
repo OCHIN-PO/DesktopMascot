@@ -111,7 +111,7 @@ class MainActivity : Activity() {
         root.addView(ctrl)
 
         // 2. 画像スロット
-        addImageCard(root, "✦ 基本＆ドラッグ差分", "最大1000×1000透過PNG対応（消去で初期絵に戻ります）", listOf(
+        addImageCard(root, "✦ 基本＆ドラッグ差分", "最大1000×1000透過PNG対応（初期ボタンで元の絵に戻ります）", listOf(
             "idle_1" to "正面 1", "idle_2" to "正面 2", "idle_3" to "正面 3", "drag_1" to "ドラッグ中差分"
         ))
         addImageCard(root, "✦ 歩き（左右）", "片方だけ変更した場合、反対向きは自動で左右反転します", listOf(
@@ -187,7 +187,7 @@ class MainActivity : Activity() {
                     MascotStorage.deleteImage(this@MainActivity, key)
                     refreshThumb(key)
                     notifyService("ACTION_RELOAD_IMAGES")
-                    Toast.makeText(this@MainActivity, "${label}を初期画像に戻しました", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "${name}を初期画像に戻しました", Toast.LENGTH_SHORT).show()
                 }
             })
             c.addView(r)
