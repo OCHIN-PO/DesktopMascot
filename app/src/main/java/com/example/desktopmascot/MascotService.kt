@@ -35,303 +35,225 @@ import android.view.animation.OvershootInterpolator
 import android.widget.ImageView
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.random.Random
 
 class MascotService : Service() {
 
     private lateinit var wm: WindowManager
-    private lateinit var mascotView: ImageView
-    private lateinit var bubbleView: TextView
-    private lateinit var mParams: WindowManager.LayoutParams
-    private lateinit var bParams: WindowManager.LayoutParams
-
-    private var initX = 0
-    private var initY = 0
-    private var touchX = 0f
-    private var touchY = 0f
-    private var isMoving = false
-
     private val handler = Handler(Looper.getMainLooper())
     private var memeAnimator: ValueAnimator? = null
 
-    private var idleFrames = listOf<Bitmap>()
-    private var dragFrame: Bitmap? = null
-    private var walkLeftFrames = listOf<Bitmap>()
-    private var walkRightFrames = listOf<Bitmap>()
-    private var tapSets = listOf<List<Bitmap>>()
-    private var sleepFrames = listOf<Bitmap>()
-
-    private enum class State { IDLE, DRAG, WALK_LEFT, WALK_RIGHT, TAP_REACT, SLEEP }
-    private var state = State.IDLE
-    private var frameIdx = 0
-    private var activeTapFrames = listOf<Bitmap>()
-    private var lastInteractTime = System.currentTimeMillis()
-    private var walkEndTime = 0L
-    private var isHiddenByApp = false
-
-    private var tapLines = listOf<String>()
-    private var walkLines = listOf<String>()
-    private var idleLines = listOf<String>()
+    private val actors = mutableMapOf<Int, MascotActor>()
     private var enableWalk = true
     private var homeOnly = true
+    private var isHiddenByApp = false
+    private var launcherPackages = setOf<String>()
+    private var lastBumpTime = 0L
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    private enum class State { IDLE, DRAG, WALK, TAP_REACT, SLEEP, BUMP }
 
-    override fun onCreate() {
-        super.onCreate()
-        wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        startForegroundNotif()
+    private inner class MascotActor(val charId: Int) {
+        val imageView = ImageView(this@MascotService).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        val bubbleView: TextView
+        val mParams: WindowManager.LayoutParams
+        val bParams: WindowManager.LayoutParams
 
-        val prefs = MascotStorage.prefs(this)
-        val sizePx = dp(prefs.getInt("mascot_size", 150))
+        var idleFrames = listOf<Bitmap>()
+        var dragFrame: Bitmap? = null
+        var walkLeftFrames = listOf<Bitmap>()
+        var walkRightFrames = listOf<Bitmap>()
+        var tapSets = listOf<List<Bitmap>>()
+        var sleepFrames = listOf<Bitmap>()
 
-        mascotView = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            pivotY = sizePx.toFloat()
-        }
+        var tapLines = listOf<String>()
+        var walkLines = listOf<String>()
+        var bumpLines = listOf<String>()
+        var idleLines = listOf<String>()
 
-        val flag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
-        mParams = WindowManager.LayoutParams(
-            sizePx, sizePx, flag,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = prefs.getInt("mascot_pos_x", 100)
-            y = prefs.getInt("mascot_pos_y", 300)
-        }
+        var state = State.IDLE
+        var frameIdx = 0
+        var activeTapFrames = listOf<Bitmap>()
+        var lastInteract = System.currentTimeMillis()
+        var walkEnd = 0L
+        var bumpEnd = 0L
+        var dirX = 0f
+        var dirY = 0f
 
-        setupBubble(flag)
-        setupTouch()
-        reloadConfig()
-        reloadImages(sizePx)
+        var initX = 0; var initY = 0
+        var touchX = 0f; var touchY = 0f
+        var isMoving = false
+        var hideBubbleTask: Runnable? = null
 
-        wm.addView(mascotView, mParams)
-        wm.addView(bubbleView, bParams)
+        init {
+            val p = MascotStorage.prefs(this@MascotService)
+            val sz = dp(p.getInt("c${charId}_size", 150))
+            imageView.pivotY = sz.toFloat()
 
-        startMemeBreath()
-        handler.post(frameLoop)
-        handler.post(aiLoop)
-        handler.postDelayed(idleTalkLoop, 60_000L)
-        handler.post(homeCheckLoop)
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            "ACTION_UPDATE_SIZE" -> {
-                val sizePx = dp(MascotStorage.prefs(this).getInt("mascot_size", 150))
-                mParams.width = sizePx
-                mParams.height = sizePx
-                mascotView.pivotY = sizePx.toFloat()
-                reloadImages(sizePx)
-                if (mascotView.isAttachedToWindow) wm.updateViewLayout(mascotView, mParams)
-                updateBubblePos()
+            val flag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+            mParams = WindowManager.LayoutParams(
+                sz, sz, flag,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = p.getInt("c${charId}_pos_x", if (charId == 1) 80 else 280)
+                y = p.getInt("c${charId}_pos_y", if (charId == 1) 300 else 420)
             }
-            "ACTION_RELOAD_IMAGES" -> reloadImages(mParams.width)
-            "ACTION_RELOAD_CONFIG" -> reloadConfig()
-        }
-        return START_STICKY
-    }
 
-    private fun reloadConfig() {
-        val p = MascotStorage.prefs(this)
-        enableWalk = p.getBoolean("enable_walk", true)
-        homeOnly = p.getBoolean("home_only_mode", true)
-        tapLines = MascotStorage.getLines(this, "tap_line", 5)
-        walkLines = MascotStorage.getLines(this, "walk_line", 5)
-        idleLines = MascotStorage.getLines(this, "idle_line", 25)
-    }
-
-    private fun reloadImages(sizePx: Int) {
-        idleFrames = MascotStorage.loadFrameList(this, "idle", 3, sizePx)
-        dragFrame = MascotStorage.loadBitmap(this, "drag_1", sizePx)
-
-        val customL = MascotStorage.hasCustomWalk(this, "walk_left")
-        val customR = MascotStorage.hasCustomWalk(this, "walk_right")
-        walkLeftFrames = when {
-            customL -> MascotStorage.loadFrameList(this, "walk_left", 3, sizePx, false)
-            customR -> MascotStorage.loadFrameList(this, "walk_right", 3, sizePx, true)
-            else -> MascotStorage.loadFrameList(this, "walk_left", 3, sizePx, false)
-        }
-        walkRightFrames = when {
-            customR -> MascotStorage.loadFrameList(this, "walk_right", 3, sizePx, false)
-            customL -> MascotStorage.loadFrameList(this, "walk_left", 3, sizePx, true)
-            else -> MascotStorage.loadFrameList(this, "walk_right", 3, sizePx, false)
-        }
-
-        val sets = mutableListOf<List<Bitmap>>()
-        for (g in 1..3) {
-            val s = MascotStorage.loadFrameList(this, "tap$g", 3, sizePx)
-            if (s.isNotEmpty()) sets.add(s)
-        }
-        tapSets = sets
-
-        sleepFrames = MascotStorage.loadFrameList(this, "sleep", 3, sizePx)
-        applyCurrentFrame()
-    }
-
-    private fun startMemeBreath() {
-        memeAnimator?.cancel()
-        memeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 650L
-            repeatMode = ValueAnimator.REVERSE
-            repeatCount = ValueAnimator.INFINITE
-            addUpdateListener { anim ->
-                if (state == State.DRAG) return@addUpdateListener
-                val v = anim.animatedValue as Float
-                val amp = if (state == State.SLEEP) 0.025f else 0.045f
-                mascotView.scaleY = 1f - amp + (v * amp * 1.8f)
-                mascotView.scaleX = 1f + (amp * 0.6f) - (v * amp * 1.1f)
+            bubbleView = TextView(this@MascotService).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(22).toFloat()
+                    setColor(Color.parseColor("#EBFFFDF9"))
+                    setStroke(dp(1).coerceAtLeast(2), Color.parseColor("#DCD3C9"))
+                }
+                setTextColor(Color.parseColor("#4A3E38"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = Typeface.create("sans-serif-rounded", Typeface.BOLD)
+                letterSpacing = 0.03f
+                gravity = Gravity.CENTER
+                maxWidth = dp(230); minWidth = dp(64)
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                elevation = dp(6).toFloat()
+                visibility = View.GONE; alpha = 0f
             }
-            start()
-        }
-    }
 
-    private val frameLoop = object : Runnable {
-        override fun run() {
-            val delay = when (state) {
-                State.IDLE -> 750L
-                State.WALK_LEFT, State.WALK_RIGHT -> 240L
-                State.TAP_REACT -> 280L
-                State.SLEEP -> 900L
-                State.DRAG -> 400L
+            bParams = WindowManager.LayoutParams(
+                -2, -2, flag,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply { gravity = Gravity.TOP or Gravity.START }
+
+            reloadConfig()
+            reloadImages()
+            setupTouch()
+
+            wm.addView(imageView, mParams)
+            wm.addView(bubbleView, bParams)
+            if (isHiddenByApp) imageView.visibility = View.GONE
+        }
+
+        fun reloadConfig() {
+            tapLines = MascotStorage.getLines(this@MascotService, charId, "tap_line", 5)
+            walkLines = MascotStorage.getLines(this@MascotService, charId, "walk_line", 5)
+            bumpLines = MascotStorage.getLines(this@MascotService, charId, "bump_line", 5)
+            idleLines = MascotStorage.getLines(this@MascotService, charId, "idle_line", 25)
+        }
+
+        fun reloadImages() {
+            val sz = mParams.width
+            idleFrames = MascotStorage.loadFrameList(this@MascotService, charId, "idle", 3, sz)
+            dragFrame = MascotStorage.loadBitmap(this@MascotService, charId, "drag_1", sz, withShadow = true)
+
+            val cL = MascotStorage.hasCustomWalk(this@MascotService, charId, "walk_left")
+            val cR = MascotStorage.hasCustomWalk(this@MascotService, charId, "walk_right")
+            walkLeftFrames = when {
+                cL -> MascotStorage.loadFrameList(this@MascotService, charId, "walk_left", 3, sz, false)
+                cR -> MascotStorage.loadFrameList(this@MascotService, charId, "walk_right", 3, sz, true)
+                else -> MascotStorage.loadFrameList(this@MascotService, charId, "walk_left", 3, sz, false)
             }
-            frameIdx++
-            if (state == State.TAP_REACT && frameIdx >= activeTapFrames.size) {
-                state = State.IDLE
-                frameIdx = 0
+            walkRightFrames = when {
+                cR -> MascotStorage.loadFrameList(this@MascotService, charId, "walk_right", 3, sz, false)
+                cL -> MascotStorage.loadFrameList(this@MascotService, charId, "walk_left", 3, sz, true)
+                else -> MascotStorage.loadFrameList(this@MascotService, charId, "walk_right", 3, sz, false)
             }
-            applyCurrentFrame()
-            handler.postDelayed(this, delay)
-        }
-    }
 
-    private fun applyCurrentFrame() {
-        val list = when (state) {
-            State.IDLE -> idleFrames
-            State.DRAG -> listOfNotNull(dragFrame).ifEmpty { idleFrames }
-            State.WALK_LEFT -> walkLeftFrames
-            State.WALK_RIGHT -> walkRightFrames
-            State.TAP_REACT -> activeTapFrames.ifEmpty { idleFrames }
-            State.SLEEP -> sleepFrames.ifEmpty { idleFrames }
+            tapSets = (1..3).mapNotNull { g ->
+                MascotStorage.loadFrameList(this@MascotService, charId, "tap$g", 3, sz).takeIf { it.isNotEmpty() }
+            }
+            sleepFrames = MascotStorage.loadFrameList(this@MascotService, charId, "sleep", 3, sz)
+            applyFrame()
         }
-        if (list.isNotEmpty()) {
-            mascotView.setImageBitmap(list[frameIdx % list.size])
-        }
-    }
 
-    private val aiLoop = object : Runnable {
-        override fun run() {
-            val now = System.currentTimeMillis()
-            if (!isHiddenByApp && state != State.DRAG && state != State.TAP_REACT) {
-                if (now - lastInteractTime > 180_000L && sleepFrames.isNotEmpty()) {
-                    if (state != State.SLEEP) {
-                        state = State.SLEEP
-                        frameIdx = 0
-                        showBubble("zzz…")
+        fun updateSize() {
+            val sz = dp(MascotStorage.prefs(this@MascotService).getInt("c${charId}_size", 150))
+            mParams.width = sz; mParams.height = sz
+            imageView.pivotY = sz.toFloat()
+            reloadImages()
+            if (imageView.isAttachedToWindow) wm.updateViewLayout(imageView, mParams)
+            updateBubblePos()
+        }
+
+        fun bringToFront() {
+            if (!imageView.isAttachedToWindow) return
+            try {
+                wm.removeView(imageView)
+                wm.addView(imageView, mParams)
+                wm.removeView(bubbleView)
+                wm.addView(bubbleView, bParams)
+            } catch (_: Exception) {}
+        }
+
+        fun applyFrame() {
+            val list = when (state) {
+                State.IDLE -> idleFrames
+                State.DRAG, State.BUMP -> listOfNotNull(dragFrame).ifEmpty { idleFrames }
+                State.WALK -> if (dirX >= 0f) walkRightFrames else walkLeftFrames
+                State.TAP_REACT -> activeTapFrames.ifEmpty { idleFrames }
+                State.SLEEP -> sleepFrames.ifEmpty { idleFrames }
+            }
+            if (list.isNotEmpty()) imageView.setImageBitmap(list[frameIdx % list.size])
+        }
+
+        fun playBounce() {
+            val sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.24f, 0.9f, 1f)
+            val sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.8f, 1.15f, 1f)
+            ObjectAnimator.ofPropertyValuesHolder(imageView, sx, sy).apply {
+                duration = 380L; interpolator = OvershootInterpolator(); start()
+            }
+        }
+
+        fun triggerBump(awayX: Float, awayY: Float, speak: Boolean) {
+            state = State.BUMP
+            bumpEnd = System.currentTimeMillis() + 750L
+            dirX = awayX; dirY = awayY
+            applyFrame()
+            playBounce()
+            if (speak && bumpLines.isNotEmpty()) showBubble(bumpLines.random())
+        }
+
+        private fun setupTouch() {
+            imageView.setOnTouchListener { _, e ->
+                lastInteract = System.currentTimeMillis()
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initX = mParams.x; initY = mParams.y
+                        touchX = e.rawX; touchY = e.rawY
+                        isMoving = false
+                        bringToFront()
+                        true
                     }
-                } else if (state == State.WALK_LEFT || state == State.WALK_RIGHT) {
-                    if (now > walkEndTime) {
-                        state = State.IDLE
-                        frameIdx = 0
-                    } else {
-                        val sw = resources.displayMetrics.widthPixels
-                        val step = dp(4) * if (state == State.WALK_RIGHT) 1 else -1
-                        val nextX = mParams.x + step
-                        if (nextX < 0) state = State.WALK_RIGHT
-                        else if (nextX > sw - mParams.width) state = State.WALK_LEFT
-                        else mParams.x = nextX
-                        if (mascotView.isAttachedToWindow) {
-                            wm.updateViewLayout(mascotView, mParams)
-                            updateBubblePos()
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (e.rawX - touchX).toInt()
+                        val dy = (e.rawY - touchY).toInt()
+                        if (abs(dx) > 10 || abs(dy) > 10) {
+                            isMoving = true
+                            if (state != State.DRAG) { state = State.DRAG; applyFrame() }
                         }
-                    }
-                } else if (state == State.IDLE && enableWalk && Random.nextInt(100) < 3) {
-                    state = if (Random.nextBoolean()) State.WALK_RIGHT else State.WALK_LEFT
-                    frameIdx = 0
-                    walkEndTime = now + Random.nextLong(2200L, 4500L)
-if (walkLines.isNotEmpty() && Random.nextBoolean()) showBubble(walkLines.random())
-}
-}
-handler.postDelayed(this, 80L)
-}
-}
-private val homeCheckLoop = object : Runnable {
-override fun run() {
-if (!homeOnly) {
-setMascotVisible(true)
-} else {
-setMascotVisible(isLauncherForeground())
-}
-handler.postDelayed(this, 700L)
-}
-}
-private fun setMascotVisible(visible: Boolean) {
-if (visible && isHiddenByApp) {
-isHiddenByApp = false
-mascotView.visibility = View.VISIBLE
-} else if (!visible && !isHiddenByApp) {
-isHiddenByApp = true
-mascotView.visibility = View.GONE
-bubbleView.visibility = View.GONE
-}
-}
-private fun isLauncherForeground(): Boolean {
-val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return true
-val now = System.currentTimeMillis()
-val events = usm.queryEvents(now - 5000L, now)
-var lastPkg: String? = null
-val ev = UsageEvents.Event()
-while (events.hasNextEvent()) {
-events.getNextEvent(ev)
-if (ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) lastPkg = ev.packageName
-}
-if (lastPkg == null) return !isHiddenByApp
-if (lastPkg == packageName) return true
-val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-val res = packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-return lastPkg == res?.activityInfo?.packageName
-}
-private fun setupTouch() {
-mascotView.setOnTouchListener { _, e ->
-lastInteractTime = System.currentTimeMillis()
-when (e.action) {
-MotionEvent.ACTION_DOWN -> {
-initX = mParams.x; initY = mParams.y
-touchX = e.rawX; touchY = e.rawY
-isMoving = false
-true
-}
-MotionEvent.ACTION_MOVE -> {
-val dx = (e.rawX - touchX).toInt()
-val dy = (e.rawY - touchY).toInt()
-if (abs(dx) > 10 || abs(dy) > 10) {
-isMoving = true
-if (state != State.DRAG) { state = State.DRAG; applyCurrentFrame() }
-}
-if (isMoving) {
+                        if (isMoving) {
 mParams.x = initX + dx
 mParams.y = initY + dy
-wm.updateViewLayout(mascotView, mParams)
+wm.updateViewLayout(imageView, mParams)
 updateBubblePos()
+checkCollision(dragTriggered = true)
 }
 true
 }
 MotionEvent.ACTION_UP -> {
 if (isMoving) {
 state = State.IDLE
-applyCurrentFrame()
-MascotStorage.prefs(this).edit().putInt("mascot_pos_x", mParams.x).putInt("mascot_pos_y", mParams.y).apply()
+applyFrame()
+MascotStorage.prefs(this@MascotService).edit()
+.putInt("c${charId}_pos_x", mParams.x)
+.putInt("c${charId}_pos_y", mParams.y).apply()
 } else {
-playTapBounce()
+playBounce()
 if (tapSets.isNotEmpty()) {
 activeTapFrames = tapSets.random()
 state = State.TAP_REACT
 frameIdx = 0
-applyCurrentFrame()
-} else {
-state = State.IDLE
-}
+applyFrame()
+} else state = State.IDLE
 if (tapLines.isNotEmpty()) showBubble(tapLines.random())
 }
 true
@@ -340,38 +262,7 @@ else -> false
 }
 }
 }
-private fun playTapBounce() {
-val sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.22f, 0.92f, 1f)
-val sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.82f, 1.14f, 1f)
-ObjectAnimator.ofPropertyValuesHolder(mascotView, sx, sy).apply {
-duration = 400L; interpolator = OvershootInterpolator(); start()
-}
-}
-private fun setupBubble(flag: Int) {
-bubbleView = TextView(this).apply {
-background = GradientDrawable().apply {
-cornerRadius = dp(22).toFloat()
-setColor(Color.parseColor("#EBFFFDF9"))
-setStroke(dp(1).coerceAtLeast(2), Color.parseColor("#DCD3C9"))
-}
-setTextColor(Color.parseColor("#4A3E38"))
-setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-typeface = Typeface.create("sans-serif-rounded", Typeface.BOLD)
-letterSpacing = 0.03f
-gravity = Gravity.CENTER
-maxWidth = dp(230); minWidth = dp(64)
-setPadding(dp(16), dp(10), dp(16), dp(10))
-elevation = dp(6).toFloat()
-visibility = View.GONE; alpha = 0f
-}
-bParams = WindowManager.LayoutParams(
--2, -2, flag,
-WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-PixelFormat.TRANSLUCENT
-).apply { gravity = Gravity.TOP or Gravity.START }
-}
-private var hideBubbleTask: Runnable? = null
-private fun showBubble(txt: String) {
+fun showBubble(txt: String) {
 if (isHiddenByApp || !bubbleView.isAttachedToWindow) return
 hideBubbleTask?.let { handler.removeCallbacks(it) }
 bubbleView.text = txt
@@ -387,21 +278,207 @@ bubbleView.animate().alpha(0f).scaleX(0.9f).scaleY(0.9f).setDuration(200).setInt
 }
 handler.postDelayed(hideBubbleTask!!, 4000L)
 }
-private fun updateBubblePos(w: Int = bubbleView.measuredWidth.takeIf { it > 0 } ?: dp(120), h: Int = bubbleView.measuredHeight.takeIf { it > 0 } ?: dp(44)) {
+fun updateBubblePos(w: Int = bubbleView.measuredWidth.takeIf { it > 0 } ?: dp(120), h: Int = bubbleView.measuredHeight.takeIf { it > 0 } ?: dp(44)) {
 if (!bubbleView.isAttachedToWindow) return
 val sw = resources.displayMetrics.widthPixels
 val m = dp(8)
 bParams.x = (mParams.x + mParams.width / 2 - w / 2).coerceIn(m, (sw - w - m).coerceAtLeast(m))
-var ty = mParams.y - h - dp(6)
-if (ty < dp(32)) ty = mParams.y + mParams.height + dp(6)
+var ty = mParams.y - h - dp(4)
+if (ty < dp(32)) ty = mParams.y + mParams.height + dp(4)
 bParams.y = ty
 wm.updateViewLayout(bubbleView, bParams)
 }
-private val idleTalkLoop = object : Runnable {
-override fun run() {
-if (!isHiddenByApp && state != State.SLEEP && idleLines.isNotEmpty()) showBubble(idleLines.random())
-handler.postDelayed(this, 60_000L)
+fun destroy() {
+hideBubbleTask?.let { handler.removeCallbacks(it) }
+if (bubbleView.isAttachedToWindow) wm.removeView(bubbleView)
+if (imageView.isAttachedToWindow) wm.removeView(imageView)
 }
+}
+override fun onBind(intent: Intent?): IBinder? = null
+override fun onCreate() {
+super.onCreate()
+wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+startForegroundNotif()
+cacheLaunchers()
+reloadGlobalConfig()
+syncSlots()
+startMemeBreath()
+handler.post(frameLoop)
+handler.post(aiLoop)
+handler.postDelayed(idleTalkLoop, 60_000L)
+handler.post(homeCheckLoop)
+}
+override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+when (intent?.action) {
+"ACTION_SYNC_SLOTS" -> syncSlots()
+"ACTION_UPDATE_SIZE" -> actors.values.forEach { it.updateSize() }
+"ACTION_RELOAD_IMAGES" -> actors.values.forEach { it.reloadImages() }
+"ACTION_RELOAD_CONFIG" -> {
+reloadGlobalConfig()
+actors.values.forEach { it.reloadConfig() }
+}
+}
+return START_STICKY
+}
+private fun reloadGlobalConfig() {
+val p = MascotStorage.prefs(this)
+enableWalk = p.getBoolean("enable_walk", true)
+homeOnly = p.getBoolean("home_only_mode", true)
+}
+private fun syncSlots() {
+val p = MascotStorage.prefs(this)
+for (id in 1..2) {
+val active = p.getBoolean("c${id}_active", false)
+if (active && !actors.containsKey(id)) {
+actors[id] = MascotActor(id)
+} else if (!active && actors.containsKey(id)) {
+actors.remove(id)?.destroy()
+}
+}
+if (actors.isEmpty()) stopSelf()
+}
+private fun startMemeBreath() {
+memeAnimator?.cancel()
+memeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+duration = 650L
+repeatMode = ValueAnimator.REVERSE
+repeatCount = ValueAnimator.INFINITE
+addUpdateListener { anim ->
+val v = anim.animatedValue as Float
+actors.values.forEach { a ->
+if (a.state == State.DRAG || a.state == State.BUMP) return@forEach
+val amp = if (a.state == State.SLEEP) 0.025f else 0.045f
+a.imageView.scaleY = 1f - amp + (v * amp * 1.8f)
+a.imageView.scaleX = 1f + (amp * 0.6f) - (v * amp * 1.1f)
+}
+}
+start()
+}
+}
+private val frameLoop = object : Runnable {
+override fun run() {
+actors.values.forEach { a ->
+a.frameIdx++
+if (a.state == State.TAP_REACT && a.frameIdx >= a.activeTapFrames.size) {
+a.state = State.IDLE
+a.frameIdx = 0
+}
+a.applyFrame()
+}
+handler.postDelayed(this, 260L)
+}
+}
+private val aiLoop = object : Runnable {
+override fun run() {
+val now = System.currentTimeMillis()
+val sw = resources.displayMetrics.widthPixels
+val sh = resources.displayMetrics.heightPixels
+if (!isHiddenByApp) {
+actors.values.forEach { a ->
+if (a.state == State.DRAG || a.state == State.TAP_REACT) return@forEach
+if (a.state == State.BUMP) {
+if (now > a.bumpEnd) {
+a.state = State.IDLE
+} else {
+// ぶつかった反動で少しトトッと後退する
+val nx = (a.mParams.x + (a.dirX * dp(3)).toInt()).coerceIn(0, (sw - a.mParams.width).coerceAtLeast(0))
+val ny = (a.mParams.y + (a.dirY * dp(3)).toInt()).coerceIn(dp(24), (sh - a.mParams.height - dp(24)).coerceAtLeast(dp(24)))
+a.mParams.x = nx; a.mParams.y = ny
+if (a.imageView.isAttachedToWindow) {
+wm.updateViewLayout(a.imageView, a.mParams)
+a.updateBubblePos()
+}
+}
+return@forEach
+}
+if (now - a.lastInteract > 180_000L && a.sleepFrames.isNotEmpty()) {
+if (a.state != State.SLEEP) { a.state = State.SLEEP; a.frameIdx = 0; a.showBubble("zzz…") }
+} else if (a.state == State.WALK) {
+if (now > a.walkEnd) {
+a.state = State.IDLE
+} else {
+var nx = a.mParams.x + (a.dirX * dp(4)).toInt()
+var ny = a.mParams.y + (a.dirY * dp(4)).toInt()
+if (nx < 0) { nx = 0; a.dirX = abs(a.dirX) }
+if (nx > sw - a.mParams.width) { nx = sw - a.mParams.width; a.dirX = -abs(a.dirX) }
+if (ny < dp(28)) { ny = dp(28); a.dirY = abs(a.dirY) }
+if (ny > sh - a.mParams.height - dp(36)) { ny = sh - a.mParams.height - dp(36); a.dirY = -abs(a.dirY) }
+a.mParams.x = nx; a.mParams.y = ny
+if (a.imageView.isAttachedToWindow) {
+wm.updateViewLayout(a.imageView, a.mParams)
+a.updateBubblePos()
+}
+}
+} else if (a.state == State.IDLE && enableWalk && Random.nextInt(100) < 3) {
+// 縦横無尽（8方向・斜め含む）のランダム移動開始
+val angle = Random.nextDouble(0.0, Math.PI * 2)
+a.dirX = kotlin.math.cos(angle).toFloat()
+a.dirY = kotlin.math.sin(angle).toFloat()
+a.state = State.WALK
+a.walkEnd = now + Random.nextLong(2200L, 4500L)
+a.bringToFront()
+if (a.walkLines.isNotEmpty() && Random.nextBoolean()) a.showBubble(a.walkLines.random())
+}
+}
+checkCollision(dragTriggered = false)
+}
+handler.postDelayed(this, 80L)
+}
+}
+private fun checkCollision(dragTriggered: Boolean) {
+val a1 = actors[1] ?: return
+val a2 = actors[2] ?: return
+val now = System.currentTimeMillis()
+if (now - lastBumpTime < 3500L) return
+val c1x = a1.mParams.x + a1.mParams.width / 2f
+val c1y = a1.mParams.y + a1.mParams.height / 2f
+val c2x = a2.mParams.x + a2.mParams.width / 2f
+val c2y = a2.mParams.y + a2.mParams.height / 2f
+val dist = hypot(c1x - c2x, c1y - c2y)
+val hitDist = (a1.mParams.width + a2.mParams.width) * 0.28f
+if (dist < hitDist) {
+lastBumpTime = now
+val dx = if (dist > 1f) (c1x - c2x) / dist else 1f
+val dy = if (dist > 1f) (c1y - c2y) / dist else 0f
+val speaker = if (Random.nextBoolean()) 1 else 2
+if (a1.state != State.DRAG) a1.triggerBump(dx, dy, speak = (speaker == 1 || a2.bumpLines.isEmpty()))
+if (a2.state != State.DRAG) a2.triggerBump(-dx, -dy, speak = (speaker == 2 || a1.bumpLines.isEmpty()))
+}
+}
+private val homeCheckLoop = object : Runnable {
+override fun run() {
+val vis = if (!homeOnly) true else isLauncherForeground()
+if (vis && isHiddenByApp) {
+isHiddenByApp = false
+actors.values.forEach { it.imageView.visibility = View.VISIBLE }
+} else if (!vis && !isHiddenByApp) {
+isHiddenByApp = true
+actors.values.forEach {
+it.imageView.visibility = View.GONE
+it.bubbleView.visibility = View.GONE
+}
+}
+handler.postDelayed(this, 500L)
+}
+}
+private fun cacheLaunchers() {
+val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+@Suppress("DEPRECATION")
+val list = packageManager.queryIntentActivities(i, PackageManager.MATCH_DEFAULT_ONLY)
+launcherPackages = list.mapNotNull { it.activityInfo?.packageName }.toSet()
+}
+private fun isLauncherForeground(): Boolean {
+val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return true
+val now = System.currentTimeMillis()
+val events = usm.queryEvents(now - 60_000L, now)
+var lastPkg: String? = null
+val ev = UsageEvents.Event()
+while (events.hasNextEvent()) {
+events.getNextEvent(ev)
+if (ev.eventType == 1) lastPkg = ev.packageName
+}
+if (lastPkg == null) return !isHiddenByApp
+return lastPkg == packageName || launcherPackages.contains(lastPkg)
 }
 private fun startForegroundNotif() {
 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -419,7 +496,7 @@ override fun onDestroy() {
 super.onDestroy()
 memeAnimator?.cancel()
 handler.removeCallbacksAndMessages(null)
-if (::bubbleView.isInitialized && bubbleView.isAttachedToWindow) wm.removeView(bubbleView)
-if (::mascotView.isInitialized && mascotView.isAttachedToWindow) wm.removeView(mascotView)
+actors.values.forEach { it.destroy() }
+actors.clear()
 }
 }
