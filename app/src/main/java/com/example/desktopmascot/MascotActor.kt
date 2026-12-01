@@ -166,16 +166,6 @@ class MascotActor(
         updateBubblePos()
     }
 
-    fun bringToFront() {
-        if (!imageView.isAttachedToWindow) return
-        try {
-            wm.removeView(imageView)
-            wm.addView(imageView, mParams)
-            wm.removeView(bubbleView)
-            wm.addView(bubbleView, bParams)
-        } catch (_: Exception) {}
-    }
-
     fun applyFrame() {
         val list = when (state) {
             MascotState.IDLE -> idleFrames
@@ -217,7 +207,6 @@ class MascotActor(
                     touchX = e.rawX
                     touchY = e.rawY
                     isMoving = false
-                    bringToFront()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -259,16 +248,17 @@ class MascotActor(
                         }
                         if (tapLines.isNotEmpty()) showBubble(tapLines.random())
                     }
-true
-}
-else -> false
-}
-}
-}
-fun showBubble(txt: String) {
-if (isHiddenCheck() || !bubbleView.isAttachedToWindow) return
-hideBubbleTask?.let { handler.removeCallbacks(it) }
-bubbleView.text = txt
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    fun showBubble(txt: String) {
+        if (isHiddenCheck() || !bubbleView.isAttachedToWindow) return
+        hideBubbleTask?.let { handler.removeCallbacks(it) }
+        bubbleView.text = txt
 bubbleView.visibility = View.VISIBLE
 bubbleView.measure(View.MeasureSpec.makeMeasureSpec(dp(230), View.MeasureSpec.AT_MOST), 0)
 updateBubblePos(bubbleView.measuredWidth, bubbleView.measuredHeight)
