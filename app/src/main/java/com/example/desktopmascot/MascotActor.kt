@@ -198,7 +198,7 @@ class MascotActor(
         }
     }
 
-    fun triggerBump(awayX: Float, awayY: Float, speak: Boolean) {
+        fun triggerBump(awayX: Float, awayY: Float, speak: Boolean) {
         lastInteract = System.currentTimeMillis()
         state = MascotState.BUMP
         bumpEnd = System.currentTimeMillis() + 750L
@@ -206,10 +206,14 @@ class MascotActor(
         dirY = awayY
         applyFrame()
         playBounce()
-        if (speak && bumpLines.isNotEmpty()) showBubble(bumpLines.random())
+        if (speak) {
+            val lines = MascotStorage.getLines(context, charId, "bump_line", 5)
+            if (lines.isNotEmpty()) showBubble(lines.random())
+        }
     }
 
     private fun setupTouch() {
+        val slop = dp(10)
         imageView.setOnTouchListener { _, e ->
             lastInteract = System.currentTimeMillis()
             when (e.action) {
@@ -224,7 +228,7 @@ class MascotActor(
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (e.rawX - touchX).toInt()
                     val dy = (e.rawY - touchY).toInt()
-                    if (abs(dx) > 10 || abs(dy) > 10) {
+                    if (abs(dx) > slop || abs(dy) > slop) {
                         isMoving = true
                         if (state != MascotState.DRAG) {
                             state = MascotState.DRAG
@@ -252,18 +256,19 @@ class MascotActor(
                             activeTapFrames = tapSets.random()
                             state = MascotState.TAP_REACT
                             frameIdx = 0
-applyFrame()
-} else {
-state = MascotState.IDLE
-}
-if (tapLines.isNotEmpty()) showBubble(tapLines.random())
-}
-true
-}
-else -> false
-}
-}
-}
+                            applyFrame()
+                        } else {
+                            state = MascotState.IDLE
+                        }
+                        val lines = MascotStorage.getLines(context, charId, "tap_line", 5)
+                        if (lines.isNotEmpty()) showBubble(lines.random())
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
 fun showBubble(txt: String) {
 if (isHiddenCheck() || !bubbleView.isAttachedToWindow) return
 hideBubbleTask?.let { handler.removeCallbacks(it) }
