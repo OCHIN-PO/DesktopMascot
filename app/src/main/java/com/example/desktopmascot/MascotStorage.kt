@@ -39,6 +39,29 @@ object MascotStorage {
 
     private fun fileName(charId: Int, slotKey: String) = "c${charId}_$slotKey.png"
 
+    private fun nonePrefKey(charId: Int, slotKey: String) = "c${charId}_none_$slotKey"
+
+    fun isAnyCharActive(context: Context): Boolean {
+        val p = prefs(context)
+        return p.getBoolean("c1_active", false) || p.getBoolean("c2_active", false)
+    }
+
+    fun getSleepTimeoutSec(context: Context): Int {
+        return prefs(context).getInt("sleep_timeout_sec", 180)
+    }
+
+    fun setSleepTimeoutSec(context: Context, sec: Int) {
+        prefs(context).edit().putInt("sleep_timeout_sec", sec).apply()
+    }
+
+    fun isSlotNone(context: Context, charId: Int, slotKey: String): Boolean {
+        return prefs(context).getBoolean(nonePrefKey(charId, slotKey), false)
+    }
+
+    fun setSlotNone(context: Context, charId: Int, slotKey: String, none: Boolean) {
+        prefs(context).edit().putBoolean(nonePrefKey(charId, slotKey), none).apply()
+    }
+
     fun saveImageFromUri(context: Context, charId: Int, uri: Uri, slotKey: String): Boolean {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -63,6 +86,8 @@ object MascotStorage {
                 finalBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
             }
             finalBmp.recycle()
+
+            setSlotNone(context, charId, slotKey, false)
             true
         } catch (_: Exception) {
             false
@@ -72,10 +97,20 @@ object MascotStorage {
     fun deleteImage(context: Context, charId: Int, slotKey: String) {
         val f = File(context.filesDir, fileName(charId, slotKey))
         if (f.exists()) f.delete()
+        setSlotNone(context, charId, slotKey, false)
     }
 
     fun hasCustomWalk(context: Context, charId: Int, sidePrefix: String): Boolean {
-        return (1..3).any { File(context.filesDir, fileName(charId, "${sidePrefix}_$it")).exists() }
+        return (1..3).any { i ->
+            val key = "${sidePrefix}_$i"
+            !isSlotNone(context, charId, key) && File(context.filesDir, fileName(charId, key)).exists()
+        }
+    }
+
+    fun hasAnyValidSlot(context: Context, charId: Int, sidePrefix: String): Boolean {
+        return (1..3).any { i ->
+            !isSlotNone(context, charId, "${sidePrefix}_$i")
+        }
     }
 
     fun loadBitmap(
@@ -86,6 +121,8 @@ object MascotStorage {
         flipHorizontal: Boolean = false,
         withShadow: Boolean = false
     ): Bitmap? {
+        if (isSlotNone(context, charId, slotKey)) return null
+
         val f = File(context.filesDir, fileName(charId, slotKey))
         val rawBmp = if (f.exists()) {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -114,7 +151,6 @@ object MascotStorage {
         return if (withShadow) applyDropShadow(oriented) else oriented
     }
 
-    // 透過PNGの輪郭に沿ったほのかなドロップシャドウを合成
     private fun applyDropShadow(src: Bitmap): Bitmap {
         val pad = (src.width * 0.06f).toInt().coerceAtLeast(6)
         val out = Bitmap.createBitmap(src.width + pad * 2, src.height + pad * 2, Bitmap.Config.ARGB_8888)
