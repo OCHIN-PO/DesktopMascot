@@ -138,20 +138,27 @@ class MascotActor(
 
         val cL = MascotStorage.hasCustomWalk(context, charId, "walk_left")
         val cR = MascotStorage.hasCustomWalk(context, charId, "walk_right")
+        val hasAnyL = MascotStorage.hasAnyValidSlot(context, charId, "walk_left")
+        val hasAnyR = MascotStorage.hasAnyValidSlot(context, charId, "walk_right")
+
         walkLeftFrames = when {
             cL -> MascotStorage.loadFrameList(context, charId, "walk_left", 3, sz, false)
             cR -> MascotStorage.loadFrameList(context, charId, "walk_right", 3, sz, true)
-            else -> MascotStorage.loadFrameList(context, charId, "walk_left", 3, sz, false)
+            hasAnyL -> MascotStorage.loadFrameList(context, charId, "walk_left", 3, sz, false)
+            hasAnyR -> MascotStorage.loadFrameList(context, charId, "walk_right", 3, sz, true)
+            else -> emptyList()
         }
         walkRightFrames = when {
             cR -> MascotStorage.loadFrameList(context, charId, "walk_right", 3, sz, false)
             cL -> MascotStorage.loadFrameList(context, charId, "walk_left", 3, sz, true)
-            else -> MascotStorage.loadFrameList(context, charId, "walk_right", 3, sz, false)
+            hasAnyR -> MascotStorage.loadFrameList(context, charId, "walk_right", 3, sz, false)
+            hasAnyL -> MascotStorage.loadFrameList(context, charId, "walk_left", 3, sz, true)
+            else -> emptyList()
         }
 
-        tapSets = (1..3).mapNotNull { g ->
-            MascotStorage.loadFrameList(context, charId, "tap$g", 3, sz).takeIf { it.isNotEmpty() }
-        }
+        tapSets = listOf("tap1", "tap2", "tap3")
+            .map { MascotStorage.loadFrameList(context, charId, it, 3, sz) }
+            .filter { it.isNotEmpty() }
         sleepFrames = MascotStorage.loadFrameList(context, charId, "sleep", 3, sz)
         applyFrame()
     }
@@ -170,11 +177,15 @@ class MascotActor(
         val list = when (state) {
             MascotState.IDLE -> idleFrames
             MascotState.DRAG, MascotState.BUMP -> listOfNotNull(dragFrame).ifEmpty { idleFrames }
-            MascotState.WALK -> if (dirX >= 0f) walkRightFrames else walkLeftFrames
+            MascotState.WALK -> (if (dirX >= 0f) walkRightFrames else walkLeftFrames).ifEmpty { idleFrames }
             MascotState.TAP_REACT -> activeTapFrames.ifEmpty { idleFrames }
             MascotState.SLEEP -> sleepFrames.ifEmpty { idleFrames }
         }
-        if (list.isNotEmpty()) imageView.setImageBitmap(list[frameIdx % list.size])
+        if (list.isNotEmpty()) {
+            imageView.setImageBitmap(list[frameIdx % list.size])
+        } else {
+            imageView.setImageDrawable(null)
+        }
     }
 
     fun playBounce() {
@@ -188,6 +199,7 @@ class MascotActor(
     }
 
     fun triggerBump(awayX: Float, awayY: Float, speak: Boolean) {
+        lastInteract = System.currentTimeMillis()
         state = MascotState.BUMP
         bumpEnd = System.currentTimeMillis() + 750L
         dirX = awayX
@@ -218,11 +230,9 @@ class MascotActor(
                             state = MascotState.DRAG
                             applyFrame()
                         }
-                    }
-                    if (isMoving) {
                         mParams.x = initX + dx
                         mParams.y = initY + dy
-                        wm.updateViewLayout(imageView, mParams)
+                        if (imageView.isAttachedToWindow) wm.updateViewLayout(imageView, mParams)
                         updateBubblePos()
                         onDragMove()
                     }
@@ -242,23 +252,22 @@ class MascotActor(
                             activeTapFrames = tapSets.random()
                             state = MascotState.TAP_REACT
                             frameIdx = 0
-                            applyFrame()
-                        } else {
-                            state = MascotState.IDLE
-                        }
-                        if (tapLines.isNotEmpty()) showBubble(tapLines.random())
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-    }
-
-    fun showBubble(txt: String) {
-        if (isHiddenCheck() || !bubbleView.isAttachedToWindow) return
-        hideBubbleTask?.let { handler.removeCallbacks(it) }
-        bubbleView.text = txt
+applyFrame()
+} else {
+state = MascotState.IDLE
+}
+if (tapLines.isNotEmpty()) showBubble(tapLines.random())
+}
+true
+}
+else -> false
+}
+}
+}
+fun showBubble(txt: String) {
+if (isHiddenCheck() || !bubbleView.isAttachedToWindow) return
+hideBubbleTask?.let { handler.removeCallbacks(it) }
+bubbleView.text = txt
 bubbleView.visibility = View.VISIBLE
 bubbleView.measure(View.MeasureSpec.makeMeasureSpec(dp(230), View.MeasureSpec.AT_MOST), 0)
 updateBubblePos(bubbleView.measuredWidth, bubbleView.measuredHeight)
