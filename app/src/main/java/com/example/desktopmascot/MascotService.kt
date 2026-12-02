@@ -8,14 +8,18 @@ import android.app.PendingIntent
 import android.app.Service
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
 import kotlin.math.abs
@@ -35,9 +39,26 @@ class MascotService : Service() {
     private var homeOnly = true
     private var sleepTimeoutMs = 180_000L
     private var isHiddenByApp = false
+    private var isScreenOn = true
     private var launcherPackages = setOf<String>()
     private var lastBumpTime = 0L
+    private var lastBreathFrameTime = 0L
     private var isLoopsRunning = false
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenOn = false
+                    updateActiveLoops()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    isScreenOn = true
+                    updateActiveLoops()
+                }
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -48,6 +69,15 @@ class MascotService : Service() {
             return
         }
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        isScreenOn = pm?.isInteractive ?: true
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        registerReceiver(screenReceiver, filter)
+
         startForegroundNotif()
         cacheLaunchers()
         reloadGlobalConfig()
@@ -71,7 +101,7 @@ class MascotService : Service() {
             "ACTION_RELOAD_CONFIG" -> {
                 reloadGlobalConfig()
                 actors.values.forEach { it.reloadConfig() }
-                updateHomeCheckLoop()
+                updateActiveLoops()
             }
         }
         return START_STICKY
@@ -96,7 +126,7 @@ class MascotService : Service() {
                     handler = handler,
                     charId = id,
                     onDragMove = { checkCollision() },
-                    isHiddenCheck = { isHiddenByApp }
+                    isHiddenCheck = { isHiddenByApp || !isScreenOn }
                 )
             } else if (!active && actors.containsKey(id)) {
                 actors.remove(id)?.destroy()
@@ -105,32 +135,24 @@ class MascotService : Service() {
         if (actors.isEmpty()) stopSelf()
     }
 
-    private fun updateHomeCheckLoop() {
+    private fun updateActiveLoops() {
         handler.removeCallbacks(homeCheckLoop)
+        if (!isScreenOn || actors.isEmpty()) {
+            pauseAnimationLoops()
+            return
+        }
+
         if (homeOnly) {
             handler.post(homeCheckLoop)
-        } else {
-            if (isHiddenByApp) {
-                isHiddenByApp = false
-                actors.values.forEach { it.imageView.visibility = View.VISIBLE }
-            }
-            updateActiveLoops()
+        } else if (isHiddenByApp) {
+            isHiddenByApp = false
+            actors.values.forEach { it.imageView.visibility = View.VISIBLE }
         }
-    }
 
-    private fun updateActiveLoops() {
-        updateHomeCheckLoopInternal()
-        if (isHiddenByApp || actors.isEmpty()) {
+        if (isHiddenByApp) {
             pauseAnimationLoops()
         } else {
             resumeAnimationLoops()
-        }
-    }
-
-    private fun updateHomeCheckLoopInternal() {
-        handler.removeCallbacks(homeCheckLoop)
-        if (homeOnly && actors.isNotEmpty()) {
-            handler.post(homeCheckLoop)
         }
     }
 
@@ -155,11 +177,17 @@ class MascotService : Service() {
 
     private fun startMemeBreath() {
         memeAnimator?.cancel()
+        lastBreathFrameTime = 0L
         memeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 650L
             repeatMode = ValueAnimator.REVERSE
             repeatCount = ValueAnimator.INFINITE
             addUpdateListener { anim ->
+                // 120Hz端末でも約30fpsに間引いて電池消費を抑える
+                val now = SystemClock.uptimeMillis()
+                if (now - lastBreathFrameTime < 32L) return@addUpdateListener
+                lastBreathFrameTime = now
+
                 val v = anim.animatedValue as Float
                 actors.values.forEach { a ->
                     if (a.state == MascotState.DRAG || a.state == MascotState.BUMP) return@forEach
@@ -174,7 +202,7 @@ class MascotService : Service() {
 
     private val frameLoop = object : Runnable {
         override fun run() {
-            if (isHiddenByApp || actors.isEmpty()) return
+            if (!isScreenOn || isHiddenByApp || actors.isEmpty()) return
             actors.values.forEach { a ->
                 a.frameIdx++
                 if (a.state == MascotState.TAP_REACT && a.frameIdx >= a.activeTapFrames.size) {
@@ -183,13 +211,14 @@ class MascotService : Service() {
                 }
                 a.applyFrame()
             }
-            handler.postDelayed(this, 260L)
+            val allSleeping = actors.values.all { it.state == MascotState.SLEEP }
+            handler.postDelayed(this, if (allSleeping) 650L else 260L)
         }
     }
 
     private val aiLoop = object : Runnable {
         override fun run() {
-            if (isHiddenByApp || actors.isEmpty()) return
+            if (!isScreenOn || isHiddenByApp || actors.isEmpty()) return
             val now = System.currentTimeMillis()
             val sw = resources.displayMetrics.widthPixels
             val sh = resources.displayMetrics.heightPixels
@@ -235,49 +264,52 @@ class MascotService : Service() {
                             a.updateBubblePos()
                         }
                     }
-                } else if (a.state == MascotState.IDLE && enableWalk && Random.nextInt(100) < 2) {
-                    val angle = Random.nextDouble(0.0, Math.PI * 2)
-                    a.dirX = cos(angle).toFloat()
-                    a.dirY = sin(angle).toFloat()
-                    a.state = MascotState.WALK
-                    a.walkEnd = now + Random.nextLong(2200L, 4500L)
-                    if (a.walkLines.isNotEmpty() && Random.nextBoolean()) a.showBubble(a.walkLines.random())
-                }
-            }
-            checkCollision()
-            handler.postDelayed(this, 80L)
-        }
-    }
-
-    private fun checkCollision() {
-        val a1 = actors[1] ?: return
-        val a2 = actors[2] ?: return
-        val now = System.currentTimeMillis()
-        if (now - lastBumpTime < 3500L) return
-
-        val c1x = a1.mParams.x + a1.mParams.width / 2f
-        val c1y = a1.mParams.y + a1.mParams.height / 2f
-        val c2x = a2.mParams.x + a2.mParams.width / 2f
-        val c2y = a2.mParams.y + a2.mParams.height / 2f
-
-        val dist = hypot(c1x - c2x, c1y - c2y)
-        val hitDist = (a1.mParams.width + a2.mParams.width) * 0.28f
-
-        if (dist < hitDist) {
-            lastBumpTime = now
+} else if (a.state == MascotState.IDLE && enableWalk && Random.nextInt(100) < 2) {
+val angle = Random.nextDouble(0.0, Math.PI * 2)
+a.dirX = cos(angle).toFloat()
+a.dirY = sin(angle).toFloat()
+a.state = MascotState.WALK
+a.walkEnd = now + Random.nextLong(2200L, 4500L)
+if (Random.nextBoolean()) {
+val wLines = MascotStorage.getLines(this, a.charId, "walk_line", 5)
+if (wLines.isNotEmpty()) a.showBubble(wLines.random())
+}
+}
+}
+checkCollision()
+val allSleeping = actors.values.all { it.state == MascotState.SLEEP }
+handler.postDelayed(this, if (allSleeping) 500L else 80L)
+}
+}
+private fun checkCollision() {
+val a1 = actors[1] ?: return
+val a2 = actors[2] ?: return
+val now = System.currentTimeMillis()
+if (now - lastBumpTime < 3500L) return
+val c1x = a1.mParams.x + a1.mParams.width / 2f
+val c1y = a1.mParams.y + a1.mParams.height / 2f
+val c2x = a2.mParams.x + a2.mParams.width / 2f
+val c2y = a2.mParams.y + a2.mParams.height / 2f
+val dist = hypot(c1x - c2x, c1y - c2y)
+val hitDist = (a1.mParams.width + a2.mParams.width) * 0.28f
+if (dist < hitDist) {
+lastBumpTime = now
 val dx = if (dist > 1f) (c1x - c2x) / dist else 1f
 val dy = if (dist > 1f) (c1y - c2y) / dist else 0f
+val b1 = MascotStorage.getLines(this, 1, "bump_line", 5)
+val b2 = MascotStorage.getLines(this, 2, "bump_line", 5)
 val speaker = if (Random.nextBoolean()) 1 else 2
-if (a1.state != MascotState.DRAG) a1.triggerBump(dx, dy, speak = (speaker == 1 || a2.bumpLines.isEmpty()))
-if (a2.state != MascotState.DRAG) a2.triggerBump(-dx, -dy, speak = (speaker == 2 || a1.bumpLines.isEmpty()))
+if (a1.state != MascotState.DRAG) a1.triggerBump(dx, dy, speak = (speaker == 1 || b2.isEmpty()))
+if (a2.state != MascotState.DRAG) a2.triggerBump(-dx, -dy, speak = (speaker == 2 || b1.isEmpty()))
 }
 }
 private val idleTalkLoop = object : Runnable {
 override fun run() {
-if (isHiddenByApp || actors.isEmpty()) return
+if (!isScreenOn || isHiddenByApp || actors.isEmpty()) return
 actors.values.forEach { a ->
-if (a.state != MascotState.SLEEP && a.idleLines.isNotEmpty() && Random.nextBoolean()) {
-a.showBubble(a.idleLines.random())
+if (a.state != MascotState.SLEEP && Random.nextBoolean()) {
+val iLines = MascotStorage.getLines(this@MascotService, a.charId, "idle_line", 25)
+if (iLines.isNotEmpty()) a.showBubble(iLines.random())
 }
 }
 handler.postDelayed(this, 60_000L)
@@ -285,7 +317,7 @@ handler.postDelayed(this, 60_000L)
 }
 private val homeCheckLoop = object : Runnable {
 override fun run() {
-if (!homeOnly || actors.isEmpty()) return
+if (!isScreenOn || !homeOnly || actors.isEmpty()) return
 val vis = isLauncherForeground()
 if (vis && isHiddenByApp) {
 isHiddenByApp = false
@@ -299,7 +331,7 @@ it.bubbleView.visibility = View.GONE
 }
 pauseAnimationLoops()
 }
-handler.postDelayed(this, 1200L)
+handler.postDelayed(this, 1800L)
 }
 }
 private fun cacheLaunchers() {
@@ -329,7 +361,7 @@ NotificationChannel("MascotCh", "HAKONIWA", NotificationManager.IMPORTANCE_LOW)
 }
 val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
 val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, "MascotCh") else @Suppress("DEPRECATION") Notification.Builder(this)
-val n = b.setContentTitle("HAKONIWA").setContentText("箱庭でお散歩中です").setSmallIcon(R.drawable.applicationicon).setContentIntent(pi).build()
+val n = b.setContentTitle("HAKONIWA").setContentText("お散歩中").setSmallIcon(R.drawable.applicationicon).setContentIntent(pi).build()
 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
 startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
 } else {
@@ -339,6 +371,10 @@ startForeground(1, n)
 private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 override fun onDestroy() {
 super.onDestroy()
+try {
+unregisterReceiver(screenReceiver)
+} catch (_: Exception) {
+}
 pauseAnimationLoops()
 handler.removeCallbacksAndMessages(null)
 actors.values.forEach { it.destroy() }
