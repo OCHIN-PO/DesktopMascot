@@ -271,7 +271,7 @@ a.dirY = sin(angle).toFloat()
 a.state = MascotState.WALK
 a.walkEnd = now + Random.nextLong(2200L, 4500L)
 if (Random.nextBoolean()) {
-val wLines = MascotStorage.getLines(this, a.charId, "walk_line", 5)
+val wLines = MascotStorage.getLines(this@MascotService, a.charId, "walk_line", 5)
 if (wLines.isNotEmpty()) a.showBubble(wLines.random())
 }
 }
