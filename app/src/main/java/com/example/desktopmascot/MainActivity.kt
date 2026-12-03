@@ -66,6 +66,12 @@ class MainActivity : Activity() {
         "寝ない" to 0
     )
 
+    private val talkFreqOptions = listOf(
+        "よく喋る" to 0,
+        "ふつう" to 1,
+        "控えめ" to 2
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = MascotStorage.prefs(this)
@@ -87,13 +93,22 @@ class MainActivity : Activity() {
         })
 
         val globalCard = card()
-        globalCard.addView(btn("全員おやすみ (ALL OFF)", cGray).apply {
+        globalCard.addView(btn("全員おやすみ・完全停止 (ALL OFF)", cGray).apply {
             layoutParams = LinearLayout.LayoutParams(-1, dp(46))
             setOnClickListener {
                 prefs.edit().putBoolean("c1_active", false).putBoolean("c2_active", false).apply()
+                slotSwitch.setOnCheckedChangeListener(null)
                 slotSwitch.isChecked = false
-                stopService(Intent(this@MainActivity, MascotService::class.java))
-                Toast.makeText(this@MainActivity, "みんなおやすみさせました", Toast.LENGTH_SHORT).show()
+                slotSwitch.setOnCheckedChangeListener { buttonView, isChecked ->
+                    if (isChecked) {
+                        if (!checkAndActivateSlot(currentTab)) buttonView.isChecked = false
+                    } else {
+                        prefs.edit().putBoolean("c${currentTab}_active", false).apply()
+                        updateServiceState()
+                    }
+                }
+                forceStopAllService()
+                Toast.makeText(this@MainActivity, "処理を停止しました", Toast.LENGTH_SHORT).show()
             }
         })
 
@@ -124,9 +139,9 @@ class MainActivity : Activity() {
         val sleepRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, dp(2))
+            setPadding(0, dp(6), 0, dp(6))
         }
-        sleepRow.addView(label("おやすみまでの時間", 14f, false).apply {
+        sleepRow.addView(label("寝るまでの時間", 14f, false).apply {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
         val sleepSpinner = Spinner(this).apply {
@@ -155,6 +170,43 @@ class MainActivity : Activity() {
         }
         sleepRow.addView(sleepSpinner)
         globalCard.addView(sleepRow)
+
+        // おしゃべり頻度選択（よく喋る / ふつう / 控えめ）
+        val freqRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(2))
+        }
+        freqRow.addView(label("おしゃべり頻度", 14f, false).apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        val freqSpinner = Spinner(this).apply {
+            background = box(cCream, cBorder, 10)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            val labels = talkFreqOptions.map { it.first }
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels)
+            val savedMode = prefs.getInt("talk_freq_mode", 1)
+            val initIdx = talkFreqOptions.indexOfFirst { it.second == savedMode }.let { if (it >= 0) it else 1 }
+            setSelection(initIdx)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    (view as? TextView)?.apply {
+                        setTextColor(cCocoa)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                        typeface = Typeface.create("sans-serif-rounded", Typeface.BOLD)
+                    }
+                    val chosenMode = talkFreqOptions[position].second
+                    if (prefs.getInt("talk_freq_mode", 1) != chosenMode) {
+                        prefs.edit().putInt("talk_freq_mode", chosenMode).apply()
+                        notifyService("ACTION_RELOAD_CONFIG")
+                    }
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        freqRow.addView(freqSpinner)
+        globalCard.addView(freqRow)
+
         root.addView(globalCard)
 
         val tabRow = LinearLayout(this).apply {
@@ -182,58 +234,55 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { buttonView, isChecked ->
                 if (isChecked) {
                     if (!checkAndActivateSlot(currentTab)) {
-                        buttonView.isChecked = false
-                    }
-                } else {
-                    prefs.edit().putBoolean("c${currentTab}_active", false).apply()
-                    updateServiceState()
-                }
-            }
-        }
-        slotCard.addView(slotSwitch)
-
-        sizeLabel = label("大きさ : 150dp", 14f, true).apply { setPadding(0, dp(12), 0, dp(4)) }
-        slotCard.addView(sizeLabel)
-        sizeSeekBar = SeekBar(this).apply {
-            max = 240
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, u: Boolean) {
-                    if (!u) return
-                    val s = p + 60
-                    sizeLabel.text = "大きさ : ${s}dp"
-                    prefs.edit().putInt("c${currentTab}_size", s).apply()
-                    notifyService("ACTION_UPDATE_SIZE")
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        }
-        slotCard.addView(sizeSeekBar)
-
-        // チェックボックス一括登録ボタン
-        slotCard.addView(btn("✦ 選択した枠へ画像をまとめてセット ✦", cWarm).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(12) }
-            setOnClickListener {
-                val checkedCount = slotCheckBoxes.values.count { it.isChecked }
-                if (checkedCount == 0) {
-                    Toast.makeText(this@MainActivity, "セットしたい枠のチェックを入れてね", Toast.LENGTH_SHORT).show()
-                } else {
-                    isBatchSelectMode = true
-                    pendingSlot = null
-                    startActivityForResult(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, "一括セットする画像を選択"), 1001)
-                }
-            }
-        })
-        root.addView(slotCard)
-
-        addImageCard(root, "✦ 基本＆ドラッグ・衝突リアクション差分", "最大1000×1000透過PNG対応", listOf(
-            "idle_1" to "正面 1", "idle_2" to "正面 2", "idle_3" to "正面 3", "drag_1" to "ドラッグ＆衝突驚き差分"
-        ))
-        addImageCard(root, "✦ 歩き（左右）", "片方だけ変更した場合、反対向きは自動で左右反転します", listOf(
-            "walk_left_1" to "左歩き 1", "walk_left_2" to "左歩き 2", "walk_left_3" to "左歩き 3",
-            "walk_right_1" to "右歩き 1", "walk_right_2" to "右歩き 2", "walk_right_3" to "右歩き 3"
-        ))
-addImageCard(root, "✦ タップ反応（3種類）", "触ったときに登録済みの反応からランダム再生", listOf(
+buttonView.isChecked = false
+}
+} else {
+prefs.edit().putBoolean("c${currentTab}_active", false).apply()
+updateServiceState()
+}
+}
+}
+slotCard.addView(slotSwitch)
+sizeLabel = label("大きさ : 150dp", 14f, true).apply { setPadding(0, dp(12), 0, dp(4)) }
+slotCard.addView(sizeLabel)
+sizeSeekBar = SeekBar(this).apply {
+max = 240
+setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+override fun onProgressChanged(sb: SeekBar?, p: Int, u: Boolean) {
+if (!u) return
+val s = p + 60
+sizeLabel.text = "大きさ : ${s}dp"
+prefs.edit().putInt("c${currentTab}_size", s).apply()
+notifyService("ACTION_UPDATE_SIZE")
+}
+override fun onStartTrackingTouch(sb: SeekBar?) {}
+override fun onStopTrackingTouch(sb: SeekBar?) {}
+})
+}
+slotCard.addView(sizeSeekBar)
+// チェックボックス一括登録ボタン
+slotCard.addView(btn("✦ 選択した枠へ画像をまとめてセット ✦", cWarm).apply {
+layoutParams = LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(12) }
+setOnClickListener {
+val checkedCount = slotCheckBoxes.values.count { it.isChecked }
+if (checkedCount == 0) {
+Toast.makeText(this@MainActivity, "セットしたい枠のチェックを入れてね", Toast.LENGTH_SHORT).show()
+} else {
+isBatchSelectMode = true
+pendingSlot = null
+startActivityForResult(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, "一括セットする画像を選択"), 1001)
+}
+}
+})
+root.addView(slotCard)
+addImageCard(root, "✦ 基本＆ドラッグ・衝突リアクション差分", "最大1000×1000透過PNG対応", listOf(
+"idle_1" to "正面 1", "idle_2" to "正面 2", "idle_3" to "正面 3", "drag_1" to "ドラッグ＆衝突驚き差分"
+))
+addImageCard(root, "✦ 歩き（左右）", "片方だけ変更した場合、反対向きは自動で左右反転補完します", listOf(
+"walk_left_1" to "左歩き 1", "walk_left_2" to "左歩き 2", "walk_left_3" to "左歩き 3",
+"walk_right_1" to "右歩き 1", "walk_right_2" to "右歩き 2", "walk_right_3" to "右歩き 3"
+))
+addImageCard(root, "✦ タップ反応", "触ったときに登録済みの反応からランダム再生", listOf(
 "tap1_1" to "反応A-1", "tap1_2" to "反応A-2", "tap1_3" to "反応A-3",
 "tap2_1" to "反応B-1", "tap2_2" to "反応B-2", "tap2_3" to "反応B-3",
 "tap3_1" to "反応C-1", "tap3_2" to "反応C-2", "tap3_3" to "反応C-3"
@@ -241,10 +290,10 @@ addImageCard(root, "✦ タップ反応（3種類）", "触ったときに登録
 addImageCard(root, "✦ おやすみ", "しばらく放置すると寝ます", listOf(
 "sleep_1" to "寝顔 1", "sleep_2" to "寝顔 2", "sleep_3" to "寝顔 3"
 ))
-addLineCard(root, "✦ タップ時のセリフ（5枠）", 5, "タップ時のセリフ", tapInputs)
-addLineCard(root, "✦ 歩行中のセリフ（5枠）", 5, "歩行中のセリフ", walkInputs)
-addLineCard(root, "✦ 2人がぶつかった時のセリフ（5枠）", 5, "ぶつかった時のセリフ", bumpInputs)
-addLineCard(root, "✦ 放置・ランダムセリフ（25枠）", 25, "ランダムセリフ", idleInputs)
+addLineCard(root, "✦ タップ時のセリフ", 5, "タップ時のセリフ", tapInputs)
+addLineCard(root, "✦ 歩行中のセリフ", 5, "歩行中のセリフ", walkInputs)
+addLineCard(root, "✦ ぶつかった時のセリフ", 5, "ぶつかった時のセリフ", bumpInputs)
+addLineCard(root, "✦ 放置・ランダムセリフ", 25, "ランダムセリフ", idleInputs)
 root.addView(btn("✦ セリフを保存する ✦", cWarm).apply {
 layoutParams = LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(18) }
 setOnClickListener { saveCurrentTabLines() }
@@ -278,18 +327,17 @@ val sz = prefs.getInt("c${tab}_size", 150)
 sizeLabel.text = "大きさ : ${sz}dp"
 sizeSeekBar.progress = (sz - 60).coerceIn(0, 240)
 previews.keys.forEach { refreshThumb(it) }
-        tapInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}_tap_line_${i + 1}", "")) }
-        walkInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}_walk_line_${i + 1}", "")) }
-        bumpInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}_bump_line_${i + 1}", "")) }
-        idleInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}_idle_line_${i + 1}", "")) }
-    }
-
-    private fun saveCurrentTabLines(silent: Boolean = false) {
-        val ed = MascotStorage.prefs(this).edit()
-        tapInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}_tap_line_${i + 1}", et.text.toString().trim()) }
-        walkInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}_walk_line_${i + 1}", et.text.toString().trim()) }
-        bumpInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}_bump_line_${i + 1}", et.text.toString().trim()) }
-        idleInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}_idle_line_${i + 1}", et.text.toString().trim()) }
+tapInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}tap_line${i + 1}", "")) }
+walkInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}walk_line${i + 1}", "")) }
+bumpInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}bump_line${i + 1}", "")) }
+idleInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}idle_line${i + 1}", "")) }
+}
+private fun saveCurrentTabLines(silent: Boolean = false) {
+val ed = MascotStorage.prefs(this).edit()
+tapInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}tap_line${i + 1}", et.text.toString().trim()) }
+walkInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}walk_line${i + 1}", et.text.toString().trim()) }
+bumpInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}bump_line${i + 1}", et.text.toString().trim()) }
+idleInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}idle_line${i + 1}", et.text.toString().trim()) }
 ed.apply()
 notifyService("ACTION_RELOAD_CONFIG")
 if (!silent) Toast.makeText(this, "キャラ${currentTab}のセリフを保存しました！", Toast.LENGTH_SHORT).show()
@@ -315,8 +363,12 @@ if (MascotStorage.isAnyCharActive(this)) {
 val i = Intent(this, MascotService::class.java).apply { action = "ACTION_SYNC_SLOTS" }
 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
 } else {
-stopService(Intent(this, MascotService::class.java))
+forceStopAllService()
 }
+}
+private fun forceStopAllService() {
+val stopIntent = Intent(this, MascotService::class.java)
+stopService(stopIntent)
 }
 private fun addImageCard(root: LinearLayout, title: String, sub: String, slots: List<Pair<String, String>>) {
 val c = card().apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(14) }
@@ -380,7 +432,7 @@ c.addView(r)
 }
 root.addView(c)
 }
-private fun addLineCard(root: LinearLayout, title: String, count: Int, hintBase: String, out: MutableList<EditText>) {
+private fun addLineCard(root: LinearLayout, title: String, count: Int, hintBase: String, out: MutableList) {
 val c = card().apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(14) }
 c.addView(label(title, 15f, true).apply { setPadding(0, 0, 0, dp(8)) })
 for (i in 1..count) {
