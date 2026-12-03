@@ -327,17 +327,18 @@ val sz = prefs.getInt("c${tab}_size", 150)
 sizeLabel.text = "大きさ : ${sz}dp"
 sizeSeekBar.progress = (sz - 60).coerceIn(0, 240)
 previews.keys.forEach { refreshThumb(it) }
-tapInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}tap_line${i + 1}", "")) }
-walkInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}walk_line${i + 1}", "")) }
-bumpInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}bump_line${i + 1}", "")) }
-idleInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}idle_line${i + 1}", "")) }
-}
-private fun saveCurrentTabLines(silent: Boolean = false) {
-val ed = MascotStorage.prefs(this).edit()
-tapInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}tap_line${i + 1}", et.text.toString().trim()) }
-walkInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}walk_line${i + 1}", et.text.toString().trim()) }
-bumpInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}bump_line${i + 1}", et.text.toString().trim()) }
-idleInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}idle_line${i + 1}", et.text.toString().trim()) }
+        tapInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}_tap_line_${i + 1}", "")) }
+        walkInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}_walk_line_${i + 1}", "")) }
+        bumpInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}_bump_line_${i + 1}", "")) }
+        idleInputs.forEachIndexed { i, et -> et.setText(prefs.getString("c${tab}_idle_line_${i + 1}", "")) }
+    }
+
+    private fun saveCurrentTabLines(silent: Boolean = false) {
+        val ed = MascotStorage.prefs(this).edit()
+        tapInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}_tap_line_${i + 1}", et.text.toString().trim()) }
+        walkInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}_walk_line_${i + 1}", et.text.toString().trim()) }
+        bumpInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}_bump_line_${i + 1}", et.text.toString().trim()) }
+        idleInputs.forEachIndexed { i, et -> ed.putString("c${currentTab}_idle_line_${i + 1}", et.text.toString().trim()) }
 ed.apply()
 notifyService("ACTION_RELOAD_CONFIG")
 if (!silent) Toast.makeText(this, "キャラ${currentTab}のセリフを保存しました！", Toast.LENGTH_SHORT).show()
